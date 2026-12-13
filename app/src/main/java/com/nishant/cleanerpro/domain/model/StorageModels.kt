@@ -1,28 +1,31 @@
 package com.nishant.cleanerpro.domain.model
 
 enum class FileCategory(val label: String) {
-  IMAGES("Images"),
+  TEMP_CACHE("Temp & Cache"),
+  BLANK_CORRUPTED("Blank & Broken"),
+  EMPTY_DIRS("Empty Folders"),
+  SCREENSHOTS("Old Screenshots"),
+  OLD_DOWNLOADS("Old Downloads"),
+  APK_INSTALLERS("APK Installers"),
+  IMAGES("Photos"),
   VIDEOS("Videos"),
   AUDIO("Audio"),
   DOCUMENTS("Documents"),
   ARCHIVES("Archives"),
-  APK_INSTALLERS("APK Installers"),
-  TEMP_CACHE("Temp & Artifacts"),
-  EMPTY_DIRS("Empty Folders"),
-  OTHER("Other")
+  OTHER("Other Files")
 }
 
 enum class RiskClassification(val label: String) {
-  SAFE_CANDIDATE("Safe Candidate"),
-  REVIEW_REQUIRED("Review Required"),
+  SAFE_CANDIDATE("Safe to Clean"),
+  REVIEW_REQUIRED("Review First"),
   PROTECTED("Protected")
 }
 
 enum class AccessSource(val label: String) {
-  MEDIA_STORE("MediaStore"),
-  SAF_TREE("SAF Folder"),
+  MEDIA_STORE("Device Media"),
+  SAF_TREE("Selected Folder"),
   DIRECT_FILESYSTEM("Shared Storage"),
-  PHOTO_PICKER("Photo Picker")
+  PHOTO_PICKER("Picked Photos")
 }
 
 data class StorageVolumeInfo(
@@ -52,7 +55,8 @@ data class IndexedFileItem(
   val isDirectory: Boolean,
   val riskClassification: RiskClassification,
   val riskReason: String,
-  val sha256Hash: String? = null
+  val sha256Hash: String? = null,
+  val cleanupScore: Int = 0
 )
 
 data class DuplicateGroup(
@@ -113,6 +117,8 @@ data class PermissionSnapshot(
   val isLegacyStorageRequired: Boolean,
   val isLegacyStorageGranted: Boolean,
   val isUsageAccessGranted: Boolean,
+  val isNotificationPermissionRequired: Boolean,
+  val isNotificationPermissionGranted: Boolean,
   val grantedSafTrees: List<SafTreeGrant>
 ) {
   val hasAnyBroadOrFolderAccess: Boolean
@@ -121,10 +127,12 @@ data class PermissionSnapshot(
 
 data class ScanProgress(
   val isScanning: Boolean = false,
-  val phase: String = "Idle",
+  val progressPercent: Int = 0,
+  val phase: String = "Ready",
   val currentLocation: String = "",
   val scannedCount: Int = 0,
   val indexedBytes: Long = 0L,
+  val clutterBytesFound: Long = 0L,
   val duplicatesHashed: Int = 0,
   val canCancel: Boolean = true,
   val errorMessage: String? = null

@@ -7,28 +7,31 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.nishant.cleanerpro.AppContainer
+import com.nishant.cleanerpro.data.local.AppThemeMode
 import com.nishant.cleanerpro.data.local.CleanupHistoryEntity
 import com.nishant.cleanerpro.data.local.CleanerSettings
 import com.nishant.cleanerpro.data.local.ScanSessionEntity
 import com.nishant.cleanerpro.domain.model.AccessSource
 import com.nishant.cleanerpro.domain.model.ApkMetadata
 import com.nishant.cleanerpro.domain.model.CleanupExecutionResult
+import com.nishant.cleanerpro.domain.model.DeletionStatus
 import com.nishant.cleanerpro.domain.model.DuplicateGroup
 import com.nishant.cleanerpro.domain.model.FileCategory
 import com.nishant.cleanerpro.domain.model.IndexedFileItem
 import com.nishant.cleanerpro.domain.model.InstalledAppInfo
 import com.nishant.cleanerpro.domain.model.PermissionSnapshot
 import com.nishant.cleanerpro.domain.model.RiskClassification
+import com.nishant.cleanerpro.domain.model.SafTreeGrant
 import com.nishant.cleanerpro.domain.model.ScanProgress
 import com.nishant.cleanerpro.domain.model.StorageVolumeInfo
 import com.nishant.cleanerpro.engine.CleanupPreparation
 import com.nishant.cleanerpro.engine.JunkClassifier
+import com.nishant.cleanerpro.engine.NotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -51,6 +54,8 @@ data class CleanerUiState(
     isLegacyStorageRequired = false,
     isLegacyStorageGranted = false,
     isUsageAccessGranted = false,
+    isNotificationPermissionRequired = false,
+    isNotificationPermissionGranted = false,
     grantedSafTrees = emptyList()
   ),
   val scanProgress: ScanProgress = ScanProgress(),
@@ -65,14 +70,13 @@ data class CleanerUiState(
   val selectedKeys: Set<String> = emptySet(),
   val pendingDeletionItems: List<IndexedFileItem>? = null,
   val pendingMediaConfirmation: CleanupPreparation.NeedsOsMediaConfirmation? = null,
+  val isDeleting: Boolean = false,
   val lastCleanupResult: CleanupExecutionResult? = null,
+  val previewItem: IndexedFileItem? = null,
   val photoPickerItems: List<IndexedFileItem> = emptyList(),
   val photoPickerDuplicates: List<DuplicateGroup> = emptyList(),
   val statusBanner: String? = null
 ) {
-  val primaryVolume: StorageVolumeInfo?
-    get() = volumes.firstOrNull { it.isPrimary } ?: volumes.firstOrNull()
-
   val totalStorageBytes: Long
     get() = volumes.sumOf { it.totalBytes }
 
@@ -85,8 +89,29 @@ data class CleanerUiState(
   val safeCandidates: List<IndexedFileItem>
     get() = indexedFiles.filter { it.riskClassification == RiskClassification.SAFE_CANDIDATE }
 
-  val reviewCandidates: List<IndexedFileItem>
-    get() = indexedFiles.filter { it.riskClassification == RiskClassification.REVIEW_REQUIRED }
+  val topPriorityPicks: List<IndexedFileItem>
+    get() = indexedFiles
+      .filter { it.cleanupScore >= 68 }
+      .sortedWith(compareByDescending<IndexedFileItem> { it.cleanupScore }.thenByDescending { it.sizeBytes })
+
+  val oldScreenshots: List<IndexedFileItem>
+    get() = indexedFiles.filter { it.category == FileCategory.SCREENSHOTS }
+
+  val blankOrCorrupted: List<IndexedFileItem>
+    get() = indexedFiles.filter { it.category == FileCategory.BLANK_CORRUPTED }
+
+  val oldDownloads: List<IndexedFileItem>
+    get() = indexedFiles.filter { it.category == FileCategory.OLD_DOWNLOADS }
+
+  val tempAndEmpty: List<IndexedFileItem>
+    get() = indexedFiles.filter {
+      it.category == FileCategory.TEMP_CACHE || it.category == FileCategory.EMPTY_DIRS
+    }
+
+  val largeFiles: List<IndexedFileItem>
+    get() = indexedFiles.filter {
+      !it.isDirectory && it.sizeBytes >= settings.largeFileThresholdBytes
+    }.sortedByDescending { it.sizeBytes }
 
   val selectedItems: List<IndexedFileItem>
     get() = indexedFiles.filter { it.uniqueKey in selectedKeys }
@@ -110,12 +135,16 @@ class CleanerViewModel(
   private val _selectedKeys = MutableStateFlow<Set<String>>(emptySet())
   private val _pendingDeletionItems = MutableStateFlow<List<IndexedFileItem>?>(null)
   private val _pendingMediaConfirmation = MutableStateFlow<CleanupPreparation.NeedsOsMediaConfirmation?>(null)
+  private val _isDeleting = MutableStateFlow(false)
   private val _lastCleanupResult = MutableStateFlow<CleanupExecutionResult?>(null)
+  private val _previewItem = MutableStateFlow<IndexedFileItem?>(null)
   private val _photoPickerItems = MutableStateFlow<List<IndexedFileItem>>(emptyList())
   private val _photoPickerDuplicates = MutableStateFlow<List<DuplicateGroup>>(emptyList())
   private val _statusBanner = MutableStateFlow<String?>(null)
 
   private var scanJob: Job? = null
+  private var pendingAllRequestedItems: List<IndexedFileItem> = emptyList()
+  private var pendingAllowProtectedOverride: Boolean = false
 
   private val roomCombinedFlow = combine(
     container.repository.latestSession,
@@ -148,20 +177,22 @@ class CleanerViewModel(
   }
 
   private val extrasFlow = combine(
+    _isDeleting,
     _lastCleanupResult,
+    _previewItem,
     _photoPickerItems,
-    _photoPickerDuplicates,
-    _statusBanner
-  ) { cleanupRes, pickerItems, pickerDupes, banner ->
-    ExtrasBundle(cleanupRes, pickerItems, pickerDupes, banner)
+    _photoPickerDuplicates
+  ) { deleting, cleanupRes, preview, pickerItems, pickerDupes ->
+    ExtrasBundle(deleting, cleanupRes, preview, pickerItems, pickerDupes)
   }
 
   val uiState: StateFlow<CleanerUiState> = combine(
     roomCombinedFlow,
     transientCombinedFlow,
     selectionAndActionFlow,
-    extrasFlow
-  ) { room, transient, action, extras ->
+    extrasFlow,
+    _statusBanner
+  ) { room, transient, action, extras, banner ->
     CleanerUiState(
       volumes = transient.volumes,
       permissions = transient.permissions.copy(grantedSafTrees = room.safTrees),
@@ -177,10 +208,12 @@ class CleanerViewModel(
       selectedKeys = action.selectedKeys,
       pendingDeletionItems = action.pendingDeletionItems,
       pendingMediaConfirmation = action.pendingMediaConfirmation,
+      isDeleting = extras.isDeleting,
       lastCleanupResult = extras.lastCleanupResult,
+      previewItem = extras.previewItem,
       photoPickerItems = extras.photoPickerItems,
       photoPickerDuplicates = extras.photoPickerDuplicates,
-      statusBanner = extras.statusBanner
+      statusBanner = banner
     )
   }.stateIn(
     scope = viewModelScope,
@@ -242,8 +275,9 @@ class CleanerViewModel(
 
       _scanProgress.value = ScanProgress(
         isScanning = true,
-        phase = "Starting Deep Scan",
-        currentLocation = "Checking storage volumes"
+        progressPercent = 4,
+        phase = "Preparing device checkup…",
+        currentLocation = "Measuring storage"
       )
 
       try {
@@ -256,10 +290,10 @@ class CleanerViewModel(
 
         var enrichedItems = scanOut.items
 
-        // Run SHA-256 Duplicate analysis on size-matched groups
         _scanProgress.update {
           it.copy(
-            phase = "Hashing Potential Duplicates (SHA-256)",
+            progressPercent = 86,
+            phase = "Finding exact duplicates…",
             currentLocation = "Comparing matching file sizes"
           )
         }
@@ -270,16 +304,26 @@ class CleanerViewModel(
         if (hashLookup.isNotEmpty()) {
           enrichedItems = enrichedItems.map { item ->
             val h = hashLookup[item.uniqueKey]
-            if (h != null) item.copy(sha256Hash = h) else item
+            if (h != null) {
+              item.copy(
+                sha256Hash = h,
+                cleanupScore = maxOf(item.cleanupScore, 78)
+              )
+            } else {
+              item
+            }
           }
         }
         _duplicateGroups.value = dupes
 
-        // Inspect APK installers and enrich obsolete status
         val apkItems = enrichedItems.filter { it.category == FileCategory.APK_INSTALLERS }
         val apkMeta = if (apkItems.isNotEmpty()) {
           _scanProgress.update {
-            it.copy(phase = "Inspecting APK Installers", currentLocation = "${apkItems.size} installer(s)")
+            it.copy(
+              progressPercent = 94,
+              phase = "Checking app installers…",
+              currentLocation = "${apkItems.size} APK file(s)"
+            )
           }
           container.apkInspector.inspectApks(apkItems)
         } else {
@@ -296,7 +340,8 @@ class CleanerViewModel(
             if (meta != null) {
               item.copy(
                 riskClassification = RiskClassification.SAFE_CANDIDATE,
-                riskReason = "${meta.statusSummary}; installer file is redundant."
+                riskReason = "${meta.statusSummary} — safe to remove.",
+                cleanupScore = 88
               )
             } else {
               item
@@ -331,22 +376,23 @@ class CleanerViewModel(
 
         _scanProgress.value = ScanProgress(
           isScanning = false,
-          phase = "Completed",
+          progressPercent = 100,
+          phase = "Done",
           scannedCount = enrichedItems.size,
           indexedBytes = totalBytes,
+          clutterBytesFound = safeBytes + dupeWasted,
           duplicatesHashed = hashLookup.size
         )
-        _statusBanner.value = "Indexed ${enrichedItems.size} items • ${dupes.size} duplicate group(s)"
       } catch (_: kotlinx.coroutines.CancellationException) {
         _scanProgress.value = ScanProgress(isScanning = false, phase = "Cancelled")
-        _statusBanner.value = "Scan cancelled by user"
-      } catch (e: Exception) {
+        _statusBanner.value = "Scan stopped"
+      } catch (e: Throwable) {
         _scanProgress.value = ScanProgress(
           isScanning = false,
           phase = "Error",
           errorMessage = e.localizedMessage
         )
-        _statusBanner.value = "Scan error: ${e.localizedMessage ?: "Unknown error"}"
+        _statusBanner.value = "Couldn't finish scan: ${e.localizedMessage ?: "Please try again"}"
       }
     }
   }
@@ -383,6 +429,11 @@ class CleanerViewModel(
     }
   }
 
+  fun selectItems(items: List<IndexedFileItem>) {
+    val keys = items.map { it.uniqueKey }.toSet()
+    _selectedKeys.update { it + keys }
+  }
+
   fun selectSafeCandidates() {
     val safeKeys = uiState.value.safeCandidates.map { it.uniqueKey }.toSet()
     _selectedKeys.update { it + safeKeys }
@@ -390,8 +441,12 @@ class CleanerViewModel(
 
   fun selectDuplicateExtrasInGroup(group: DuplicateGroup) {
     if (group.items.size <= 1) return
-    // Never auto-select all copies: keep the first (canonical/oldest) copy unselected
     val extras = group.items.drop(1).map { it.uniqueKey }.toSet()
+    _selectedKeys.update { it + extras }
+  }
+
+  fun selectAllDuplicateExtras() {
+    val extras = uiState.value.duplicateGroups.flatMap { it.items.drop(1) }.map { it.uniqueKey }.toSet()
     _selectedKeys.update { it + extras }
   }
 
@@ -399,8 +454,16 @@ class CleanerViewModel(
     _selectedKeys.value = emptySet()
   }
 
+  fun openPreview(item: IndexedFileItem) {
+    _previewItem.value = item
+  }
+
+  fun closePreview() {
+    _previewItem.value = null
+  }
+
   fun requestCleanupReview(items: List<IndexedFileItem>) {
-    if (items.isEmpty()) return
+    if (items.isEmpty() || _isDeleting.value) return
     _pendingDeletionItems.value = items
   }
 
@@ -411,42 +474,71 @@ class CleanerViewModel(
   fun confirmAndExecuteCleanup(allowProtectedOverride: Boolean) {
     val items = _pendingDeletionItems.value ?: return
     _pendingDeletionItems.value = null
+    pendingAllRequestedItems = items
+    pendingAllowProtectedOverride = allowProtectedOverride
 
     viewModelScope.launch {
-      when (val prep = container.cleanupExecutor.prepareDeletion(items, allowProtectedOverride)) {
-        is CleanupPreparation.NeedsOsMediaConfirmation -> {
-          _pendingMediaConfirmation.value = prep
+      _isDeleting.value = true
+      try {
+        when (val prep = withContext(Dispatchers.IO) {
+          container.cleanupExecutor.prepareDeletion(items, allowProtectedOverride)
+        }) {
+          is CleanupPreparation.NeedsOsMediaConfirmation -> {
+            _pendingMediaConfirmation.value = prep
+          }
+          is CleanupPreparation.ReadyToExecuteDirect -> {
+            val result = container.cleanupExecutor.executeCleanup(
+              requestedItems = items,
+              allowProtectedOverride = allowProtectedOverride
+            )
+            handleCleanupComplete(result)
+          }
         }
-        is CleanupPreparation.ReadyToExecuteDirect -> {
-          val result = container.cleanupExecutor.executeCleanup(
-            requestedItems = items,
-            allowProtectedOverride = allowProtectedOverride
-          )
-          handleCleanupComplete(result)
-        }
+      } catch (t: Throwable) {
+        _isDeleting.value = false
+        _statusBanner.value = "Cleanup couldn't start: ${t.localizedMessage ?: "Try fewer items"}"
       }
     }
   }
 
-  fun onMediaDeleteConfirmationResult(approved: Boolean, allowProtectedOverride: Boolean) {
-    val prep = _pendingMediaConfirmation.value ?: return
+  fun onMediaDeleteConfirmationResult(approved: Boolean) {
+    val currentPrep = _pendingMediaConfirmation.value ?: return
     _pendingMediaConfirmation.value = null
+
     viewModelScope.launch {
-      val allRequested = prep.remainingDirectItems + prep.mediaItemsPendingConfirmation
-      val result = container.cleanupExecutor.executeCleanup(
-        requestedItems = allRequested,
-        allowProtectedOverride = allowProtectedOverride,
-        alreadyConfirmedMediaItems = prep.mediaItemsPendingConfirmation,
-        mediaDialogApproved = approved
-      )
-      handleCleanupComplete(result)
+      try {
+        val nextBatch = withContext(Dispatchers.IO) {
+          container.cleanupExecutor.prepareNextMediaBatch(currentPrep, approved)
+        }
+        if (nextBatch != null) {
+          _pendingMediaConfirmation.value = nextBatch
+          return@launch
+        }
+
+        val confirmedMediaItems = if (approved) {
+          currentPrep.accumulatedConfirmedItems + currentPrep.currentBatchItems
+        } else {
+          currentPrep.accumulatedConfirmedItems
+        }
+        val result = container.cleanupExecutor.executeCleanup(
+          requestedItems = pendingAllRequestedItems,
+          allowProtectedOverride = pendingAllowProtectedOverride,
+          alreadyConfirmedMediaItems = confirmedMediaItems
+        )
+        handleCleanupComplete(result)
+      } catch (t: Throwable) {
+        _isDeleting.value = false
+        _statusBanner.value = "Cleanup error: ${t.localizedMessage ?: "Some items remained"}"
+      }
     }
   }
 
   private fun handleCleanupComplete(result: CleanupExecutionResult) {
+    _isDeleting.value = false
+    pendingAllRequestedItems = emptyList()
     _lastCleanupResult.value = result
     val deletedKeys = result.outcomes
-      .filter { it.status == com.nishant.cleanerpro.domain.model.DeletionStatus.DELETED }
+      .filter { it.status == DeletionStatus.DELETED }
       .map { it.item.uniqueKey }
       .toSet()
     _selectedKeys.update { it - deletedKeys }
@@ -461,7 +553,7 @@ class CleanerViewModel(
     viewModelScope.launch {
       container.repository.addSafTree(uri.toString(), displayName)
       refreshEnvironment()
-      _statusBanner.value = "Added SAF folder: $displayName"
+      _statusBanner.value = "Folder added: $displayName"
     }
   }
 
@@ -476,7 +568,7 @@ class CleanerViewModel(
     if (uris.isEmpty()) return
     viewModelScope.launch(Dispatchers.IO) {
       val items = uris.mapIndexed { idx, uri ->
-        var name = "Selected_Media_${idx + 1}"
+        var name = "Photo_${idx + 1}"
         var size = 0L
         var mime: String? = null
         try {
@@ -494,11 +586,11 @@ class CleanerViewModel(
         val ext = name.substringAfterLast('.', "")
         val cat = JunkClassifier.inferCategory(ext, mime)
         IndexedFileItem(
-          uniqueKey = "picker:${uri}",
+          uniqueKey = "picker:$uri",
           name = name,
           extension = ext,
           sizeBytes = size,
-          parentPath = "Android Photo Picker (Zero-Permission)",
+          parentPath = "Picked Photos",
           fullPathOrUri = uri.toString(),
           contentUri = uri.toString(),
           modifiedAtMillis = System.currentTimeMillis(),
@@ -507,7 +599,7 @@ class CleanerViewModel(
           accessSource = AccessSource.PHOTO_PICKER,
           isDirectory = false,
           riskClassification = RiskClassification.PROTECTED,
-          riskReason = "Read-only inspection via Android Photo Picker."
+          riskReason = "View-only comparison from Photo Picker."
         )
       }
       _photoPickerItems.value = items
@@ -515,22 +607,62 @@ class CleanerViewModel(
     }
   }
 
-  fun setLargeFileThresholdMb(mb: Long) {
+  fun setProfileName(name: String) {
+    viewModelScope.launch { container.repository.setProfileName(name) }
+  }
+
+  fun setThemeMode(mode: AppThemeMode) {
+    viewModelScope.launch { container.repository.setThemeMode(mode) }
+  }
+
+  fun setHapticsEnabled(enabled: Boolean) {
+    viewModelScope.launch { container.repository.setHapticsEnabled(enabled) }
+  }
+
+  fun setReduceMotion(reduce: Boolean) {
+    viewModelScope.launch { container.repository.setReduceMotion(reduce) }
+  }
+
+  fun setRemindersEnabled(enabled: Boolean) {
     viewModelScope.launch {
-      container.repository.setLargeFileThresholdBytes(mb * 1024L * 1024L)
+      val days = container.repository.settings.first().reminderIntervalDays
+      container.repository.setRemindersEnabled(enabled)
+      NotificationHelper.scheduleReminders(appContext, enabled, days)
+      refreshEnvironment()
+      if (enabled) {
+        NotificationHelper.postStorageCheckupNotification(appContext)
+      }
     }
+  }
+
+  fun setReminderIntervalDays(days: Int) {
+    viewModelScope.launch {
+      val enabled = container.repository.settings.first().remindersEnabled
+      container.repository.setReminderIntervalDays(days)
+      if (enabled) {
+        NotificationHelper.scheduleReminders(appContext, true, days)
+      }
+    }
+  }
+
+  fun completeOnboarding() {
+    viewModelScope.launch { container.repository.setOnboardingCompleted(true) }
+  }
+
+  fun setLargeFileThresholdMb(mb: Long) {
+    viewModelScope.launch { container.repository.setLargeFileThresholdBytes(mb * 1024L * 1024L) }
   }
 
   fun setOldDownloadDays(days: Int) {
-    viewModelScope.launch {
-      container.repository.setOldDownloadThresholdDays(days)
-    }
+    viewModelScope.launch { container.repository.setOldDownloadThresholdDays(days) }
+  }
+
+  fun setScreenshotAgeDays(days: Int) {
+    viewModelScope.launch { container.repository.setScreenshotAgeDays(days) }
   }
 
   fun setIncludeEmptyDirs(include: Boolean) {
-    viewModelScope.launch {
-      container.repository.setIncludeEmptyDirs(include)
-    }
+    viewModelScope.launch { container.repository.setIncludeEmptyDirs(include) }
   }
 
   fun clearAllLocalHistory() {
@@ -539,8 +671,13 @@ class CleanerViewModel(
       _duplicateGroups.value = emptyList()
       _apkMetadata.value = emptyList()
       _selectedKeys.value = emptySet()
-      _statusBanner.value = "Cleared local scan index and cleanup history"
+      _statusBanner.value = "Local scan history cleared"
     }
+  }
+
+  fun sendTestReminderNotification() {
+    NotificationHelper.postStorageCheckupNotification(appContext)
+    _statusBanner.value = "Storage checkup notification sent"
   }
 
   fun dismissBanner() {
@@ -562,7 +699,7 @@ private data class RoomBundle(
   val latestSession: ScanSessionEntity?,
   val indexedFiles: List<IndexedFileItem>,
   val cleanupHistory: List<CleanupHistoryEntity>,
-  val safTrees: List<com.nishant.cleanerpro.domain.model.SafTreeGrant>,
+  val safTrees: List<SafTreeGrant>,
   val settings: CleanerSettings
 )
 
@@ -583,8 +720,9 @@ private data class ActionBundle(
 )
 
 private data class ExtrasBundle(
+  val isDeleting: Boolean,
   val lastCleanupResult: CleanupExecutionResult?,
+  val previewItem: IndexedFileItem?,
   val photoPickerItems: List<IndexedFileItem>,
-  val photoPickerDuplicates: List<DuplicateGroup>,
-  val statusBanner: String?
+  val photoPickerDuplicates: List<DuplicateGroup>
 )

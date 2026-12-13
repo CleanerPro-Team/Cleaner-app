@@ -6,7 +6,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.nishant.cleanerpro.CleanerProApplication
 import com.nishant.cleanerpro.ui.CleanerProApp
-import com.nishant.cleanerpro.ui.theme.CleanerProTheme
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -14,9 +13,7 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     val container = (application as CleanerProApplication).container
     setContent {
-      CleanerProTheme {
-        CleanerProApp(container = container)
-      }
+      CleanerProApp(container = container)
     }
   }
 }

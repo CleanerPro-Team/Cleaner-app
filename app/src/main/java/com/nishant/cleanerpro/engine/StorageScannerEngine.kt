@@ -13,6 +13,7 @@ import com.nishant.cleanerpro.data.local.CleanerSettings
 import com.nishant.cleanerpro.domain.model.AccessSource
 import com.nishant.cleanerpro.domain.model.IndexedFileItem
 import com.nishant.cleanerpro.domain.model.PermissionSnapshot
+import com.nishant.cleanerpro.domain.model.RiskClassification
 import com.nishant.cleanerpro.domain.model.ScanProgress
 import com.nishant.cleanerpro.domain.model.StorageVolumeInfo
 import kotlinx.coroutines.Dispatchers
@@ -38,9 +39,10 @@ class StorageScannerEngine(
     settings: CleanerSettings,
     onProgress: (ScanProgress) -> Unit
   ): StorageScanOutput = withContext(Dispatchers.IO) {
-    val indexed = ArrayList<IndexedFileItem>(1024)
-    val seenKeys = HashSet<String>(2048)
+    val indexed = ArrayList<IndexedFileItem>(2048)
+    val seenKeys = HashSet<String>(4096)
     var totalBytes = 0L
+    var clutterBytes = 0L
     val coverageParts = mutableListOf<String>()
 
     fun recordItem(item: IndexedFileItem, dedupeKey: String) {
@@ -48,79 +50,28 @@ class StorageScannerEngine(
         indexed.add(item)
         if (!item.isDirectory) {
           totalBytes += item.sizeBytes
+          if (item.riskClassification != RiskClassification.PROTECTED) {
+            clutterBytes += item.sizeBytes
+          }
         }
       }
     }
 
     try {
-      // Phase 1: MediaStore paginated scan
-      onProgress(
-        ScanProgress(
-          isScanning = true,
-          phase = "Indexing MediaStore",
-          currentLocation = "External MediaStore index",
-          scannedCount = indexed.size,
-          indexedBytes = totalBytes
-        )
-      )
-      val mediaCount = scanMediaStorePaginated(settings, seenKeys) { item, dedupeKey ->
-        recordItem(item, dedupeKey)
-        if (indexed.size % 60 == 0) {
-          onProgress(
-            ScanProgress(
-              isScanning = true,
-              phase = "Indexing MediaStore",
-              currentLocation = item.parentPath,
-              scannedCount = indexed.size,
-              indexedBytes = totalBytes
-            )
-          )
-        }
-      }
-      if (mediaCount > 0) {
-        coverageParts.add("MediaStore ($mediaCount items)")
-      }
-
-      // Phase 2: SAF Persisted Document Trees
-      if (permissions.grantedSafTrees.isNotEmpty()) {
-        var safCount = 0
-        for (grant in permissions.grantedSafTrees) {
-          coroutineContext.ensureActive()
-          onProgress(
-            ScanProgress(
-              isScanning = true,
-              phase = "Scanning SAF Folders",
-              currentLocation = grant.displayName,
-              scannedCount = indexed.size,
-              indexedBytes = totalBytes
-            )
-          )
-          safCount += scanSafTree(
-            treeUri = Uri.parse(grant.treeUri),
-            rootName = grant.displayName,
-            settings = settings,
-            seenKeys = seenKeys
-          ) { item, dedupeKey ->
-            recordItem(item, dedupeKey)
-            if (indexed.size % 40 == 0) {
-              onProgress(
-                ScanProgress(
-                  isScanning = true,
-                  phase = "Scanning SAF Folders",
-                  currentLocation = item.parentPath,
-                  scannedCount = indexed.size,
-                  indexedBytes = totalBytes
-                )
-              )
-            }
-          }
-        }
-        coverageParts.add("SAF Folders (${permissions.grantedSafTrees.size} granted, $safCount items)")
-      }
-
-      // Phase 3: Direct shared-storage filesystem scan when legitimately granted
+      // Phase 1: Shared-storage deep filesystem first when granted (fastest & sees hidden .thumbnails/.cache/Android/media)
       if (permissions.isAllFilesAccessGranted || permissions.isLegacyStorageGranted) {
         val roots = discoverReadableRoots(volumes)
+        onProgress(
+          ScanProgress(
+            isScanning = true,
+            progressPercent = 10,
+            phase = "Deep scanning device folders…",
+            currentLocation = "Shared storage & hidden caches",
+            scannedCount = indexed.size,
+            indexedBytes = totalBytes,
+            clutterBytesFound = clutterBytes
+          )
+        )
         var fsCount = 0
         for (root in roots) {
           coroutineContext.ensureActive()
@@ -130,26 +81,102 @@ class StorageScannerEngine(
             seenKeys = seenKeys
           ) { item, dedupeKey ->
             recordItem(item, dedupeKey)
-            if (indexed.size % 60 == 0) {
+            if (indexed.size % 80 == 0) {
               onProgress(
                 ScanProgress(
                   isScanning = true,
-                  phase = "Scanning Shared Storage",
-                  currentLocation = item.parentPath,
+                  progressPercent = (12 + (indexed.size / 120).coerceAtMost(38)),
+                  phase = "Deep scanning device folders…",
+                  currentLocation = item.parentPath.substringAfterLast('/', item.parentPath),
                   scannedCount = indexed.size,
-                  indexedBytes = totalBytes
+                  indexedBytes = totalBytes,
+                  clutterBytesFound = clutterBytes
                 )
               )
             }
           }
         }
-        coverageParts.add("Shared Storage (${roots.size} volume(s), $fsCount additional items)")
-      } else {
-        coverageParts.add("Shared Storage filesystem restricted (grant All Files or SAF folders for deeper inspection)")
+        coverageParts.add("Shared storage (${roots.size} volume(s))")
+      }
+
+      // Phase 2: Paginated MediaStore scan (captures remaining media entries & provides ContentUris)
+      onProgress(
+        ScanProgress(
+          isScanning = true,
+          progressPercent = 52,
+          phase = "Checking photos, videos & downloads…",
+          currentLocation = "Device media library",
+          scannedCount = indexed.size,
+          indexedBytes = totalBytes,
+          clutterBytesFound = clutterBytes
+        )
+      )
+      val mediaCount = scanMediaStorePaginated(settings, seenKeys) { item, dedupeKey ->
+        recordItem(item, dedupeKey)
+        if (indexed.size % 80 == 0) {
+          onProgress(
+            ScanProgress(
+              isScanning = true,
+              progressPercent = (54 + (indexed.size / 200).coerceAtMost(22)),
+              phase = "Checking photos, videos & downloads…",
+              currentLocation = item.parentPath.substringAfterLast('/', item.parentPath),
+              scannedCount = indexed.size,
+              indexedBytes = totalBytes,
+              clutterBytesFound = clutterBytes
+            )
+          )
+        }
+      }
+      if (mediaCount > 0) {
+        coverageParts.add("Device media")
+      }
+
+      // Phase 3: Persisted SAF Document Trees
+      if (permissions.grantedSafTrees.isNotEmpty()) {
+        for (grant in permissions.grantedSafTrees) {
+          coroutineContext.ensureActive()
+          onProgress(
+            ScanProgress(
+              isScanning = true,
+              progressPercent = 78,
+              phase = "Scanning selected folders…",
+              currentLocation = grant.displayName,
+              scannedCount = indexed.size,
+              indexedBytes = totalBytes,
+              clutterBytesFound = clutterBytes
+            )
+          )
+          scanSafTree(
+            treeUri = Uri.parse(grant.treeUri),
+            rootName = grant.displayName,
+            settings = settings,
+            seenKeys = seenKeys
+          ) { item, dedupeKey ->
+            recordItem(item, dedupeKey)
+            if (indexed.size % 50 == 0) {
+              onProgress(
+                ScanProgress(
+                  isScanning = true,
+                  progressPercent = 82,
+                  phase = "Scanning selected folders…",
+                  currentLocation = item.parentPath,
+                  scannedCount = indexed.size,
+                  indexedBytes = totalBytes,
+                  clutterBytesFound = clutterBytes
+                )
+              )
+            }
+          }
+        }
+        coverageParts.add("${permissions.grantedSafTrees.size} selected folder(s)")
+      }
+
+      if (!permissions.isAllFilesAccessGranted && !permissions.isLegacyStorageGranted) {
+        coverageParts.add("Grant All Files Access for deepest cache & hidden folder scan")
       }
 
       val coverageSummary = if (coverageParts.isEmpty()) {
-        "No accessible storage sources scanned"
+        "Limited scan — grant storage access in Settings for deep cleaning"
       } else {
         coverageParts.joinToString(" • ")
       }
@@ -165,10 +192,11 @@ class StorageScannerEngine(
       onProgress(
         ScanProgress(
           isScanning = false,
-          phase = "Error",
+          phase = "Interrupted",
           scannedCount = indexed.size,
           indexedBytes = totalBytes,
-          errorMessage = e.message ?: "Scan interrupted"
+          clutterBytesFound = clutterBytes,
+          errorMessage = e.message ?: "Scan could not complete"
         )
       )
       StorageScanOutput(
@@ -265,7 +293,6 @@ class StorageScannerEngine(
           val relPath = if (relIdx >= 0) c.getString(relIdx) else null
           val fileObj = rawPath?.let { File(it) }
 
-          // Skip directory entries in MediaStore.Files
           if (fileObj != null && fileObj.isDirectory) continue
 
           val name = (if (nameIdx >= 0) c.getString(nameIdx) else null)
@@ -295,7 +322,8 @@ class StorageScannerEngine(
             mimeType = mime,
             isDirectory = false,
             largeFileThresholdBytes = settings.largeFileThresholdBytes,
-            oldDownloadThresholdDays = settings.oldDownloadThresholdDays
+            oldDownloadThresholdDays = settings.oldDownloadThresholdDays,
+            screenshotAgeDays = settings.screenshotAgeDays
           )
 
           val item = IndexedFileItem(
@@ -312,7 +340,8 @@ class StorageScannerEngine(
             accessSource = AccessSource.MEDIA_STORE,
             isDirectory = false,
             riskClassification = decision.risk,
-            riskReason = decision.reason
+            riskReason = decision.reason,
+            cleanupScore = decision.cleanupScore
           )
           onItem(item, dedupeKey)
           totalFound++
@@ -385,9 +414,6 @@ class StorageScannerEngine(
 
           if (isDir) {
             queue.addLast(childId to "$currentPath/$name")
-            if (settings.includeEmptyDirs) {
-              // Check emptiness lazily if queue finds 0 children? Handled below via child inspection if needed.
-            }
           } else {
             val ext = name.substringAfterLast('.', "")
             val dedupeKey = normalizeDedupeKey(childUri)
@@ -402,7 +428,8 @@ class StorageScannerEngine(
               mimeType = mime,
               isDirectory = false,
               largeFileThresholdBytes = settings.largeFileThresholdBytes,
-              oldDownloadThresholdDays = settings.oldDownloadThresholdDays
+              oldDownloadThresholdDays = settings.oldDownloadThresholdDays,
+              screenshotAgeDays = settings.screenshotAgeDays
             )
             onItem(
               IndexedFileItem(
@@ -419,7 +446,8 @@ class StorageScannerEngine(
                 accessSource = AccessSource.SAF_TREE,
                 isDirectory = false,
                 riskClassification = decision.risk,
-                riskReason = decision.reason
+                riskReason = decision.reason,
+                cleanupScore = decision.cleanupScore
               ),
               dedupeKey
             )
@@ -443,7 +471,8 @@ class StorageScannerEngine(
             mimeType = DocumentsContract.Document.MIME_TYPE_DIR,
             isDirectory = true,
             largeFileThresholdBytes = settings.largeFileThresholdBytes,
-            oldDownloadThresholdDays = settings.oldDownloadThresholdDays
+            oldDownloadThresholdDays = settings.oldDownloadThresholdDays,
+            screenshotAgeDays = settings.screenshotAgeDays
           )
           onItem(
             IndexedFileItem(
@@ -460,7 +489,8 @@ class StorageScannerEngine(
               accessSource = AccessSource.SAF_TREE,
               isDirectory = true,
               riskClassification = decision.risk,
-              riskReason = decision.reason
+              riskReason = decision.reason,
+              cleanupScore = decision.cleanupScore
             ),
             dedupeKey
           )
@@ -487,7 +517,7 @@ class StorageScannerEngine(
       coroutineContext.ensureActive()
       val dir = queue.removeFirst()
       val dirPathLower = dir.absolutePath.lowercase(Locale.ROOT)
-      if (dirPathLower.endsWith("/android/data") || dirPathLower.endsWith("/android/obb")) {
+      if ((dirPathLower.endsWith("/android/data") || dirPathLower.endsWith("/android/obb")) && !dir.canRead()) {
         continue
       }
 
@@ -509,7 +539,8 @@ class StorageScannerEngine(
             mimeType = null,
             isDirectory = true,
             largeFileThresholdBytes = settings.largeFileThresholdBytes,
-            oldDownloadThresholdDays = settings.oldDownloadThresholdDays
+            oldDownloadThresholdDays = settings.oldDownloadThresholdDays,
+            screenshotAgeDays = settings.screenshotAgeDays
           )
           onItem(
             IndexedFileItem(
@@ -526,7 +557,8 @@ class StorageScannerEngine(
               accessSource = AccessSource.DIRECT_FILESYSTEM,
               isDirectory = true,
               riskClassification = decision.risk,
-              riskReason = decision.reason
+              riskReason = decision.reason,
+              cleanupScore = decision.cleanupScore
             ),
             dedupeKey
           )
@@ -553,7 +585,8 @@ class StorageScannerEngine(
             mimeType = null,
             isDirectory = false,
             largeFileThresholdBytes = settings.largeFileThresholdBytes,
-            oldDownloadThresholdDays = settings.oldDownloadThresholdDays
+            oldDownloadThresholdDays = settings.oldDownloadThresholdDays,
+            screenshotAgeDays = settings.screenshotAgeDays
           )
           onItem(
             IndexedFileItem(
@@ -570,7 +603,8 @@ class StorageScannerEngine(
               accessSource = AccessSource.DIRECT_FILESYSTEM,
               isDirectory = false,
               riskClassification = decision.risk,
-              riskReason = decision.reason
+              riskReason = decision.reason,
+              cleanupScore = decision.cleanupScore
             ),
             dedupeKey
           )

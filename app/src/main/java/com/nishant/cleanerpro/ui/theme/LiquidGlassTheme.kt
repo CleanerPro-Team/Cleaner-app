@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.nishant.cleanerpro.data.local.AppThemeMode
 
 val PlusJakartaFamily = FontFamily(
   Font(R.font.plus_jakarta_sans, FontWeight.Normal),
@@ -41,80 +42,101 @@ val JetBrainsMonoFamily = FontFamily(
 
 @Immutable
 data class GlassTokens(
-  val canvasTop: Color,
-  val canvasBottom: Color,
-  val radialBlue: Color,
-  val radialViolet: Color,
-  val glassSurface: Color,
-  val glassSurfaceElevated: Color,
-  val glassSurfaceSubtle: Color,
-  val glassBorderOuter: Color,
-  val glassBorderHairline: Color,
+  val canvasBase: Color,
+  val canvasWarm: Color,
+  val auroraTopLeft: Color,
+  val auroraTopRight: Color,
+  val surfaceWhite: Color,
+  val surfaceSoft: Color,
+  val glassNav: Color,
+  val glassCard: Color,
+  val glassSheet: Color,
+  val specularTop: Color,
+  val hairline: Color,
+  val hairlineStrong: Color,
+  val textPrimary: Color,
+  val textSecondary: Color,
+  val textTertiary: Color,
+  val ctaFill: Color,
+  val ctaText: Color,
   val accentBlue: Color,
-  val accentIndigo: Color,
-  val safeTeal: Color,
-  val safeTealContainer: Color,
-  val reviewAmber: Color,
-  val reviewAmberContainer: Color,
-  val protectedSlate: Color,
-  val protectedContainer: Color,
-  val dangerRose: Color,
-  val dangerContainer: Color,
+  val accentMint: Color,
+  val accentSky: Color,
+  val accentLavender: Color,
+  val accentPeach: Color,
+  val accentRose: Color,
+  val warningAmber: Color,
+  val dangerRed: Color,
   val isDark: Boolean
 )
 
 @Immutable
 data class SpacingTokens(
+  val xxs: Dp = 2.dp,
   val xs: Dp = 4.dp,
   val sm: Dp = 8.dp,
-  val md: Dp = 16.dp,
-  val lg: Dp = 24.dp,
-  val xl: Dp = 32.dp
+  val md: Dp = 12.dp,
+  val lg: Dp = 16.dp,
+  val screenPadding: Dp = 20.dp,
+  val xl: Dp = 24.dp,
+  val sectionGap: Dp = 28.dp
 )
 
 private val LightGlassTokens = GlassTokens(
-  canvasTop = Color(0xFFF7F9FD),
-  canvasBottom = Color(0xFFEDF2F9),
-  radialBlue = Color(0x283B82F6),
-  radialViolet = Color(0x1F6366F1),
-  glassSurface = Color(0xCCFFFFFF),
-  glassSurfaceElevated = Color(0xEBFFFFFF),
-  glassSurfaceSubtle = Color(0x99F1F5FB),
-  glassBorderOuter = Color(0xE6FFFFFF),
-  glassBorderHairline = Color(0x1A0F172A),
-  accentBlue = Color(0xFF2563EB),
-  accentIndigo = Color(0xFF5B5CE6),
-  safeTeal = Color(0xFF0D9488),
-  safeTealContainer = Color(0x1A0D9488),
-  reviewAmber = Color(0xFFB45309),
-  reviewAmberContainer = Color(0x1AF59E0B),
-  protectedSlate = Color(0xFF475569),
-  protectedContainer = Color(0x1A64748B),
-  dangerRose = Color(0xFFDC2626),
-  dangerContainer = Color(0x1ADC2626),
+  canvasBase = Color(0xFFF4F6F9),
+  canvasWarm = Color(0xFFF8F7F5),
+  auroraTopLeft = Color(0xFFE6F4FF),
+  auroraTopRight = Color(0xFFF0E9FF),
+  surfaceWhite = Color(0xFFFFFFFF),
+  surfaceSoft = Color(0xFFF0F3F7),
+  glassNav = Color(0xB8FFFFFF),
+  glassCard = Color(0x94FFFFFF),
+  glassSheet = Color(0xC7FFFFFF),
+  specularTop = Color(0xD9FFFFFF),
+  hairline = Color(0x14111114),
+  hairlineStrong = Color(0x24111114),
+  textPrimary = Color(0xFF111114),
+  textSecondary = Color(0xFF62626A),
+  textTertiary = Color(0xFF9A9AA2),
+  ctaFill = Color(0xFF111114),
+  ctaText = Color(0xFFFFFFFF),
+  accentBlue = Color(0xFF0A84FF),
+  accentMint = Color(0xFF2ED47A),
+  accentSky = Color(0xFF5AC8FA),
+  accentLavender = Color(0xFFA78BFA),
+  accentPeach = Color(0xFFFFB27A),
+  accentRose = Color(0xFFFF6B8A),
+  warningAmber = Color(0xFFFFB020),
+  dangerRed = Color(0xFFFF453A),
   isDark = false
 )
 
 private val DarkGlassTokens = GlassTokens(
-  canvasTop = Color(0xFF0C1220),
-  canvasBottom = Color(0xFF121A2C),
-  radialBlue = Color(0x2E3B82F6),
-  radialViolet = Color(0x266366F1),
-  glassSurface = Color(0xB8182235),
-  glassSurfaceElevated = Color(0xD91E293E),
-  glassSurfaceSubtle = Color(0x80162032),
-  glassBorderOuter = Color(0x2EFFFFFF),
-  glassBorderHairline = Color(0x1FFFFFFF),
-  accentBlue = Color(0xFF60A5FA),
-  accentIndigo = Color(0xFF818CF8),
-  safeTeal = Color(0xFF2DD4BF),
-  safeTealContainer = Color(0x262DD4BF),
-  reviewAmber = Color(0xFFFBBF24),
-  reviewAmberContainer = Color(0x26FBBF24),
-  protectedSlate = Color(0xFF94A3B8),
-  protectedContainer = Color(0x2694A3B8),
-  dangerRose = Color(0xFFF87171),
-  dangerContainer = Color(0x26F87171),
+  canvasBase = Color(0xFF0C0D10),
+  canvasWarm = Color(0xFF121318),
+  auroraTopLeft = Color(0x280A84FF),
+  auroraTopRight = Color(0x24A78BFA),
+  surfaceWhite = Color(0xFF16181D),
+  surfaceSoft = Color(0xFF1E2128),
+  glassNav = Color(0xB816181D),
+  glassCard = Color(0x9E16181D),
+  glassSheet = Color(0xE016181D),
+  specularTop = Color(0x38FFFFFF),
+  hairline = Color(0x1AFFFFFF),
+  hairlineStrong = Color(0x2EFFFFFF),
+  textPrimary = Color(0xFFF5F5F7),
+  textSecondary = Color(0xFFA1A1AA),
+  textTertiary = Color(0xFF71717A),
+  ctaFill = Color(0xFFF5F5F7),
+  ctaText = Color(0xFF111114),
+  accentBlue = Color(0xFF3898FF),
+  accentMint = Color(0xFF34E086),
+  accentSky = Color(0xFF64D2FF),
+  accentLavender = Color(0xFFB79EFF),
+  accentPeach = Color(0xFFFFBC8B),
+  accentRose = Color(0xFFFF7D98),
+  warningAmber = Color(0xFFFFBE40),
+  dangerRed = Color(0xFFFF594F),
   isDark = true
 )
 
@@ -122,71 +144,81 @@ val LocalGlassTokens = staticCompositionLocalOf { LightGlassTokens }
 val LocalSpacing = staticCompositionLocalOf { SpacingTokens() }
 
 private val LightColors = lightColorScheme(
-  primary = Color(0xFF2563EB),
+  primary = Color(0xFF0A84FF),
   onPrimary = Color.White,
-  primaryContainer = Color(0xFFDBEAFE),
-  onPrimaryContainer = Color(0xFF1E3A8A),
-  secondary = Color(0xFF5B5CE6),
+  primaryContainer = Color(0xFFE6F4FF),
+  onPrimaryContainer = Color(0xFF003B73),
+  secondary = Color(0xFFA78BFA),
   onSecondary = Color.White,
-  secondaryContainer = Color(0xFFE0E7FF),
-  onSecondaryContainer = Color(0xFF312E81),
-  tertiary = Color(0xFF0D9488),
-  onTertiary = Color.White,
-  background = Color(0xFFF4F7FC),
-  onBackground = Color(0xFF0F172A),
+  secondaryContainer = Color(0xFFF0E9FF),
+  onSecondaryContainer = Color(0xFF38246E),
+  tertiary = Color(0xFF2ED47A),
+  onTertiary = Color(0xFF063B1F),
+  background = Color(0xFFF4F6F9),
+  onBackground = Color(0xFF111114),
   surface = Color(0xFFFFFFFF),
-  onSurface = Color(0xFF0F172A),
-  surfaceVariant = Color(0xFFE8EEF7),
-  onSurfaceVariant = Color(0xFF475569),
-  outline = Color(0xFFD0D9E8),
-  outlineVariant = Color(0xFFE2E8F0),
-  error = Color(0xFFDC2626),
+  onSurface = Color(0xFF111114),
+  surfaceVariant = Color(0xFFF0F3F7),
+  onSurfaceVariant = Color(0xFF62626A),
+  outline = Color(0x24111114),
+  outlineVariant = Color(0x14111114),
+  error = Color(0xFFFF453A),
   onError = Color.White
 )
 
 private val DarkColors = darkColorScheme(
-  primary = Color(0xFF60A5FA),
-  onPrimary = Color(0xFF091B3C),
-  primaryContainer = Color(0xFF1E3A8A),
-  onPrimaryContainer = Color(0xFFDBEAFE),
-  secondary = Color(0xFF818CF8),
-  onSecondary = Color(0xFF1E1B4B),
-  secondaryContainer = Color(0xFF312E81),
-  onSecondaryContainer = Color(0xFFE0E7FF),
-  tertiary = Color(0xFF2DD4BF),
-  onTertiary = Color(0xFF042F2E),
-  background = Color(0xFF0C1220),
-  onBackground = Color(0xFFF1F5F9),
-  surface = Color(0xFF162033),
-  onSurface = Color(0xFFF1F5F9),
-  surfaceVariant = Color(0xFF1E293B),
-  onSurfaceVariant = Color(0xFF94A3B8),
-  outline = Color(0xFF334155),
-  outlineVariant = Color(0xFF1E293B),
-  error = Color(0xFFF87171),
-  onError = Color(0xFF450A0A)
+  primary = Color(0xFF3898FF),
+  onPrimary = Color(0xFF001E3C),
+  primaryContainer = Color(0xFF0E2A47),
+  onPrimaryContainer = Color(0xFFD6EBFF),
+  secondary = Color(0xFFB79EFF),
+  onSecondary = Color(0xFF25164D),
+  secondaryContainer = Color(0xFF2B204A),
+  onSecondaryContainer = Color(0xFFEDE7FF),
+  tertiary = Color(0xFF34E086),
+  onTertiary = Color(0xFF042914),
+  background = Color(0xFF0C0D10),
+  onBackground = Color(0xFFF5F5F7),
+  surface = Color(0xFF16181D),
+  onSurface = Color(0xFFF5F5F7),
+  surfaceVariant = Color(0xFF1E2128),
+  onSurfaceVariant = Color(0xFFA1A1AA),
+  outline = Color(0x2EFFFFFF),
+  outlineVariant = Color(0x1AFFFFFF),
+  error = Color(0xFFFF594F),
+  onError = Color(0xFF3B0906)
 )
 
 val CleanerTypography = Typography(
+  displayLarge = TextStyle(
+    fontFamily = PlusJakartaFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 44.sp,
+    lineHeight = 48.sp,
+    letterSpacing = (-1.2).sp,
+    fontFeatureSettings = "tnum"
+  ),
   displaySmall = TextStyle(
     fontFamily = PlusJakartaFamily,
     fontWeight = FontWeight.Bold,
-    fontSize = 32.sp,
-    lineHeight = 38.sp,
-    letterSpacing = (-0.5).sp
+    fontSize = 36.sp,
+    lineHeight = 40.sp,
+    letterSpacing = (-0.8).sp,
+    fontFeatureSettings = "tnum"
   ),
   headlineMedium = TextStyle(
     fontFamily = PlusJakartaFamily,
     fontWeight = FontWeight.Bold,
-    fontSize = 24.sp,
-    lineHeight = 30.sp,
-    letterSpacing = (-0.25).sp
+    fontSize = 28.sp,
+    lineHeight = 34.sp,
+    letterSpacing = (-0.4).sp
   ),
   headlineSmall = TextStyle(
     fontFamily = PlusJakartaFamily,
     fontWeight = FontWeight.SemiBold,
-    fontSize = 20.sp,
-    lineHeight = 26.sp
+    fontSize = 22.sp,
+    lineHeight = 28.sp,
+    letterSpacing = (-0.2).sp
   ),
   titleLarge = TextStyle(
     fontFamily = PlusJakartaFamily,
@@ -197,32 +229,32 @@ val CleanerTypography = Typography(
   titleMedium = TextStyle(
     fontFamily = PlusJakartaFamily,
     fontWeight = FontWeight.SemiBold,
-    fontSize = 15.sp,
-    lineHeight = 21.sp
+    fontSize = 16.sp,
+    lineHeight = 22.sp
   ),
   bodyLarge = TextStyle(
     fontFamily = InterFamily,
     fontWeight = FontWeight.Normal,
-    fontSize = 15.sp,
-    lineHeight = 22.sp
+    fontSize = 16.sp,
+    lineHeight = 24.sp
   ),
   bodyMedium = TextStyle(
     fontFamily = InterFamily,
     fontWeight = FontWeight.Normal,
-    fontSize = 13.sp,
-    lineHeight = 19.sp
+    fontSize = 14.sp,
+    lineHeight = 20.sp
   ),
   bodySmall = TextStyle(
     fontFamily = InterFamily,
-    fontWeight = FontWeight.Normal,
-    fontSize = 12.sp,
-    lineHeight = 16.sp
+    fontWeight = FontWeight.Medium,
+    fontSize = 13.sp,
+    lineHeight = 18.sp
   ),
   labelLarge = TextStyle(
     fontFamily = PlusJakartaFamily,
     fontWeight = FontWeight.SemiBold,
-    fontSize = 14.sp,
-    lineHeight = 18.sp
+    fontSize = 15.sp,
+    lineHeight = 20.sp
   ),
   labelMedium = TextStyle(
     fontFamily = InterFamily,
@@ -239,20 +271,26 @@ val CleanerTypography = Typography(
 )
 
 val CleanerShapes = Shapes(
-  extraSmall = RoundedCornerShape(10.dp),
-  small = RoundedCornerShape(14.dp),
-  medium = RoundedCornerShape(20.dp),
-  large = RoundedCornerShape(26.dp),
-  extraLarge = RoundedCornerShape(32.dp)
+  extraSmall = RoundedCornerShape(12.dp),
+  small = RoundedCornerShape(16.dp),
+  medium = RoundedCornerShape(24.dp),
+  large = RoundedCornerShape(32.dp),
+  extraLarge = RoundedCornerShape(36.dp)
 )
 
 @Composable
 fun CleanerProTheme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
+  themeMode: AppThemeMode = AppThemeMode.LIGHT,
   content: @Composable () -> Unit
 ) {
-  val tokens = if (darkTheme) DarkGlassTokens else LightGlassTokens
-  val colorScheme = if (darkTheme) DarkColors else LightColors
+  val systemDark = isSystemInDarkTheme()
+  val isDark = when (themeMode) {
+    AppThemeMode.LIGHT -> false
+    AppThemeMode.DARK -> true
+    AppThemeMode.SYSTEM -> systemDark
+  }
+  val tokens = if (isDark) DarkGlassTokens else LightGlassTokens
+  val colorScheme = if (isDark) DarkColors else LightColors
 
   CompositionLocalProvider(
     LocalGlassTokens provides tokens,

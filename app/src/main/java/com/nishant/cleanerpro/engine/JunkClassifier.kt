@@ -7,7 +7,8 @@ import java.util.Locale
 data class ClassificationDecision(
   val category: FileCategory,
   val risk: RiskClassification,
-  val reason: String
+  val reason: String,
+  val cleanupScore: Int = 0
 )
 
 object JunkClassifier {
@@ -19,12 +20,11 @@ object JunkClassifier {
   )
   private val archiveExts = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")
   private val apkExts = setOf("apk", "apks", "xapk", "apkm")
-  private val tempExts = setOf("tmp", "temp", "bak", "chk", "dmp", "part", "crdownload", "partial")
-  private val junkExactNames = setOf("thumbs.db", ".ds_store", "desktop.ini", "ehthumbs.db")
+  private val tempExts = setOf("tmp", "temp", "bak", "chk", "dmp", "exo", "thumb", "cache")
+  private val brokenDownloadExts = setOf("part", "crdownload", "partial", "download", "unconfirmed")
+  private val junkExactNames = setOf("thumbs.db", ".ds_store", "desktop.ini", "ehthumbs.db", ".thumbdata3", ".thumbdata4")
   private val protectedExts = setOf("db", "sqlite", "sqlite3", "kdbx", "keystore", "jks", "pem", "key")
   private val protectedFolderTokens = listOf(
-    "/android/data",
-    "/android/obb",
     "/dcim/camera",
     "/.ssh",
     "/.gnupg"
@@ -40,6 +40,7 @@ object JunkClassifier {
     isDirectory: Boolean,
     largeFileThresholdBytes: Long,
     oldDownloadThresholdDays: Int,
+    screenshotAgeDays: Int = 30,
     nowMillis: Long = System.currentTimeMillis()
   ): ClassificationDecision {
     val ext = extension.lowercase(Locale.ROOT)
@@ -48,18 +49,21 @@ object JunkClassifier {
 
     if (isDirectory) {
       val inProtectedPath = protectedFolderTokens.any { lowerPath.contains(it) } ||
-        lowerName.startsWith(".")
+        lowerPath.contains("/android/data") ||
+        lowerPath.contains("/android/obb")
       return if (inProtectedPath) {
         ClassificationDecision(
           category = FileCategory.EMPTY_DIRS,
           risk = RiskClassification.PROTECTED,
-          reason = "Empty directory inside a system or hidden folder is protected."
+          reason = "System or protected folder is kept safe.",
+          cleanupScore = 0
         )
       } else {
         ClassificationDecision(
           category = FileCategory.EMPTY_DIRS,
           risk = RiskClassification.SAFE_CANDIDATE,
-          reason = "Empty folder containing 0 files or subdirectories."
+          reason = "Empty folder with 0 files inside.",
+          cleanupScore = 90
         )
       }
     }
@@ -70,26 +74,52 @@ object JunkClassifier {
         category = cat,
         risk = RiskClassification.PROTECTED,
         reason = when {
-          lowerName == ".nomedia" -> "Media index control file (.nomedia) is protected."
-          lowerPath.contains("/dcim/camera") -> "Personal camera media in DCIM/Camera is protected."
-          ext in protectedExts -> "Sensitive database or credential format (.$ext) is protected."
-          else -> "Located inside a protected app or system path."
-        }
+          lowerName == ".nomedia" -> "Hidden media helper file kept safe."
+          lowerPath.contains("/dcim/camera") -> "Your camera photo/video is kept safe."
+          ext in protectedExts -> "Important data or security file kept safe."
+          else -> "Located in a protected personal folder."
+        },
+        cleanupScore = 0
       )
     }
 
     val ageDays = FormatUtils.formatRelativeAgeDays(modifiedAtMillis, nowMillis)
 
-    // Confidently identifiable temporary/artifact files
-    if (lowerName in junkExactNames || ext in tempExts || lowerName.startsWith("~$")) {
+    // Blank / 0-byte / broken incomplete files
+    if (sizeBytes == 0L || ext in brokenDownloadExts || lowerName.startsWith(".pending-")) {
+      return ClassificationDecision(
+        category = FileCategory.BLANK_CORRUPTED,
+        risk = RiskClassification.SAFE_CANDIDATE,
+        reason = if (sizeBytes == 0L) {
+          "Blank 0-byte file with no usable content."
+        } else {
+          "Incomplete or broken download file (.$ext)."
+        },
+        cleanupScore = 96
+      )
+    }
+
+    // Hidden thumbnail caches & temp artifacts
+    if (
+      lowerName in junkExactNames ||
+      lowerName.startsWith(".thumbdata") ||
+      lowerPath.contains("/.thumbnails") ||
+      lowerPath.contains("/.cache") ||
+      ext in tempExts ||
+      lowerName.startsWith("~$")
+    ) {
       return ClassificationDecision(
         category = FileCategory.TEMP_CACHE,
         risk = RiskClassification.SAFE_CANDIDATE,
-        reason = if (lowerName in junkExactNames) {
-          "OS metadata cache file ($name) is safely removable."
-        } else {
-          "Temporary or incomplete transfer file (.$ext) is a safe cleanup candidate."
-        }
+        reason = when {
+          lowerPath.contains("/.thumbnails") || lowerName.startsWith(".thumbdata") ->
+            "Hidden thumbnail cache that Android rebuilds automatically if needed."
+          lowerName in junkExactNames ->
+            "Temporary preview index file ($name) — safe to remove."
+          else ->
+            "Temporary cache file (.$ext) — safe to remove."
+        },
+        cleanupScore = 95
       )
     }
 
@@ -97,15 +127,8 @@ object JunkClassifier {
       return ClassificationDecision(
         category = FileCategory.TEMP_CACHE,
         risk = RiskClassification.SAFE_CANDIDATE,
-        reason = "Diagnostic log inside a cache/log directory."
-      )
-    }
-
-    if (sizeBytes == 0L && (lowerPath.contains("cache") || lowerPath.contains("temp") || ext.isBlank())) {
-      return ClassificationDecision(
-        category = FileCategory.TEMP_CACHE,
-        risk = RiskClassification.SAFE_CANDIDATE,
-        reason = "Zero-byte orphaned temporary file."
+        reason = "Old app log file inside a temporary logs folder.",
+        cleanupScore = 92
       )
     }
 
@@ -114,23 +137,39 @@ object JunkClassifier {
       return ClassificationDecision(
         category = FileCategory.APK_INSTALLERS,
         risk = RiskClassification.REVIEW_REQUIRED,
-        reason = "Installer package (${FormatUtils.formatBytes(sizeBytes)}). Review before deleting."
+        reason = "App installer file (${FormatUtils.formatBytes(sizeBytes)}). Review before deleting.",
+        cleanupScore = 66
       )
     }
 
     val category = inferCategory(ext, mimeType)
 
+    // Old Screenshots detection
+    val isScreenshot = (category == FileCategory.IMAGES) && (
+      lowerPath.contains("/screenshots") ||
+        lowerName.startsWith("screenshot") ||
+        lowerName.startsWith("screen_shot")
+      )
+    if (isScreenshot && ageDays >= screenshotAgeDays) {
+      return ClassificationDecision(
+        category = FileCategory.SCREENSHOTS,
+        risk = RiskClassification.REVIEW_REQUIRED,
+        reason = "Screenshot from $ageDays days ago — review to keep or clear.",
+        cleanupScore = 74
+      )
+    }
+
     // Personal media & documents are never auto-classified as safe junk
     if (category == FileCategory.IMAGES || category == FileCategory.VIDEOS || category == FileCategory.AUDIO) {
-      val isLarge = sizeBytes >= largeFileThresholdBytes
       return ClassificationDecision(
         category = category,
         risk = RiskClassification.PROTECTED,
-        reason = if (isLarge) {
-          "Personal media (${FormatUtils.formatBytes(sizeBytes)}); protected unless explicitly reviewed in Large Files."
+        reason = if (sizeBytes >= largeFileThresholdBytes) {
+          "Large personal media (${FormatUtils.formatBytes(sizeBytes)}). Protected unless you choose to remove it."
         } else {
-          "Personal media file; protected from automatic junk cleanup."
-        }
+          "Personal media file kept safe from automatic cleanup."
+        },
+        cleanupScore = if (sizeBytes >= largeFileThresholdBytes) 45 else 0
       )
     }
 
@@ -138,7 +177,19 @@ object JunkClassifier {
       return ClassificationDecision(
         category = FileCategory.DOCUMENTS,
         risk = RiskClassification.PROTECTED,
-        reason = "Document file (.$ext); never classified as automatic junk."
+        reason = "Personal document (.$ext) kept safe from automatic cleanup.",
+        cleanupScore = 0
+      )
+    }
+
+    // Old downloads check (age alone never marks a file SAFE_CANDIDATE — only REVIEW_REQUIRED)
+    val inDownloads = lowerPath.contains("/download") || lowerPath.endsWith("download")
+    if (inDownloads && ageDays >= oldDownloadThresholdDays) {
+      return ClassificationDecision(
+        category = FileCategory.OLD_DOWNLOADS,
+        risk = RiskClassification.REVIEW_REQUIRED,
+        reason = "Sitting in Downloads for $ageDays days — check if you still need it.",
+        cleanupScore = 70
       )
     }
 
@@ -146,17 +197,8 @@ object JunkClassifier {
       return ClassificationDecision(
         category = FileCategory.ARCHIVES,
         risk = RiskClassification.REVIEW_REQUIRED,
-        reason = "Archive bundle (.$ext); inspect contents before removal."
-      )
-    }
-
-    // Old downloads check (age alone never makes a file SAFE_CANDIDATE — only REVIEW_REQUIRED)
-    val inDownloads = lowerPath.contains("/download") || lowerPath.endsWith("download")
-    if (inDownloads && ageDays >= oldDownloadThresholdDays) {
-      return ClassificationDecision(
-        category = category,
-        risk = RiskClassification.REVIEW_REQUIRED,
-        reason = "In Downloads for $ageDays days; review whether still needed."
+        reason = "Compressed archive (.$ext) — check contents before removing.",
+        cleanupScore = 55
       )
     }
 
@@ -164,14 +206,16 @@ object JunkClassifier {
       return ClassificationDecision(
         category = category,
         risk = RiskClassification.REVIEW_REQUIRED,
-        reason = "Large file (${FormatUtils.formatBytes(sizeBytes)}); manual review required."
+        reason = "Large file (${FormatUtils.formatBytes(sizeBytes)}) — review before deleting.",
+        cleanupScore = 60
       )
     }
 
     return ClassificationDecision(
       category = category,
       risk = RiskClassification.REVIEW_REQUIRED,
-      reason = "Standard file requiring manual review before deletion."
+      reason = "General file — review before deleting.",
+      cleanupScore = 25
     )
   }
 
@@ -182,6 +226,7 @@ object JunkClassifier {
       cleanExt in apkExts || mime == "application/vnd.android.package-archive" ->
         FileCategory.APK_INSTALLERS
       cleanExt in tempExts -> FileCategory.TEMP_CACHE
+      cleanExt in brokenDownloadExts -> FileCategory.BLANK_CORRUPTED
       cleanExt in imageExts || mime.startsWith("image/") -> FileCategory.IMAGES
       cleanExt in videoExts || mime.startsWith("video/") -> FileCategory.VIDEOS
       cleanExt in audioExts || mime.startsWith("audio/") -> FileCategory.AUDIO

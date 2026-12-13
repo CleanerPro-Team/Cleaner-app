@@ -49,7 +49,8 @@ data class IndexedFileEntity(
   val isDirectory: Boolean,
   val riskClassification: String,
   val riskReason: String,
-  val sha256Hash: String?
+  val sha256Hash: String?,
+  val cleanupScore: Int = 0
 )
 
 @Entity(tableName = "cleanup_history")
@@ -91,7 +92,8 @@ fun IndexedFileEntity.toDomain(): IndexedFileItem =
     riskClassification = runCatching { RiskClassification.valueOf(riskClassification) }
       .getOrDefault(RiskClassification.REVIEW_REQUIRED),
     riskReason = riskReason,
-    sha256Hash = sha256Hash
+    sha256Hash = sha256Hash,
+    cleanupScore = cleanupScore
   )
 
 fun IndexedFileItem.toEntity(sessionId: Long): IndexedFileEntity =
@@ -111,7 +113,8 @@ fun IndexedFileItem.toEntity(sessionId: Long): IndexedFileEntity =
     isDirectory = isDirectory,
     riskClassification = riskClassification.name,
     riskReason = riskReason,
-    sha256Hash = sha256Hash
+    sha256Hash = sha256Hash,
+    cleanupScore = cleanupScore
   )
 
 fun SafTreeEntity.toDomain(): SafTreeGrant =

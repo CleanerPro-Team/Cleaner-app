@@ -12,7 +12,7 @@ import androidx.room.RoomDatabase
     CleanupHistoryEntity::class,
     SafTreeEntity::class
   ],
-  version = 1,
+  version = 2,
   exportSchema = false
 )
 abstract class CleanerDatabase : RoomDatabase() {

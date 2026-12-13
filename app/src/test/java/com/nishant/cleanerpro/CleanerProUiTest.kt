@@ -20,25 +20,23 @@ class CleanerProUiTest {
   val composeRule = createAndroidComposeRule<MainActivity>()
 
   @Test
-  fun `dashboard renders and navigates across core tabs`() {
+  fun `onboarding skips cleanly and navigates across 4 Luma Glass tabs`() {
     composeRule.waitForIdle()
-    composeRule.onNodeWithText("Cleaner Pro").assertIsDisplayed()
+    composeRule.onNodeWithTag("skip_onboarding_button").performClick()
+    composeRule.waitForIdle()
+
     composeRule.onNodeWithTag("deep_scan_button").assertIsDisplayed()
 
     composeRule.onNodeWithTag("nav_clean").performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithText("Safe Cleanup").assertIsDisplayed()
-
-    composeRule.onNodeWithTag("nav_inspect").performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithText("Inspect & Analyze").assertIsDisplayed()
+    composeRule.onNodeWithText("Smart Clean").assertIsDisplayed()
 
     composeRule.onNodeWithTag("nav_apps").performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithText("App Analyzer").assertIsDisplayed()
+    composeRule.onNodeWithText("App Storage").assertIsDisplayed()
 
-    composeRule.onNodeWithTag("nav_access").performClick()
+    composeRule.onNodeWithTag("nav_settings").performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithText("Permissions & Analytics").assertIsDisplayed()
+    composeRule.onNodeWithText("Settings").assertIsDisplayed()
   }
 }

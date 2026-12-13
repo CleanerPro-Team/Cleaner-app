@@ -34,6 +34,8 @@ class PermissionChecker(private val context: Context) {
       false
     }
     val usageGranted = hasUsageStatsPermission()
+    val notifRequired = sdk >= Build.VERSION_CODES.TIRAMISU
+    val notifGranted = NotificationHelper.hasNotificationPermission(context)
 
     return PermissionSnapshot(
       androidVersion = sdk,
@@ -42,6 +44,8 @@ class PermissionChecker(private val context: Context) {
       isLegacyStorageRequired = legacyRequired,
       isLegacyStorageGranted = legacyGranted,
       isUsageAccessGranted = usageGranted,
+      isNotificationPermissionRequired = notifRequired,
+      isNotificationPermissionGranted = notifGranted,
       grantedSafTrees = safTrees
     )
   }

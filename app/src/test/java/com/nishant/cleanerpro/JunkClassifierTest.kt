@@ -4,6 +4,7 @@ import com.nishant.cleanerpro.domain.model.FileCategory
 import com.nishant.cleanerpro.domain.model.RiskClassification
 import com.nishant.cleanerpro.engine.JunkClassifier
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class JunkClassifierTest {
@@ -48,12 +49,28 @@ class JunkClassifierTest {
   }
 
   @Test
-  fun `tmp file and empty directory are safe candidates`() {
-    val tmp = JunkClassifier.classify(
-      name = "export_cache.tmp",
-      extension = "tmp",
+  fun `blank zero byte file, hidden thumbnail cache, and empty directory are safe candidates`() {
+    val blank = JunkClassifier.classify(
+      name = "broken_export.dat",
+      extension = "dat",
       parentPath = "/storage/emulated/0/Download",
-      sizeBytes = 1024L,
+      sizeBytes = 0L,
+      modifiedAtMillis = now - 2L * 86_400_000L,
+      mimeType = null,
+      isDirectory = false,
+      largeFileThresholdBytes = fiftyMb,
+      oldDownloadThresholdDays = 30,
+      nowMillis = now
+    )
+    assertEquals(FileCategory.BLANK_CORRUPTED, blank.category)
+    assertEquals(RiskClassification.SAFE_CANDIDATE, blank.risk)
+    assertTrue(blank.cleanupScore >= 90)
+
+    val thumbCache = JunkClassifier.classify(
+      name = ".thumbdata4--123",
+      extension = "",
+      parentPath = "/storage/emulated/0/DCIM/.thumbnails",
+      sizeBytes = 5_000_000L,
       modifiedAtMillis = now - 5L * 86_400_000L,
       mimeType = null,
       isDirectory = false,
@@ -61,8 +78,8 @@ class JunkClassifierTest {
       oldDownloadThresholdDays = 30,
       nowMillis = now
     )
-    assertEquals(FileCategory.TEMP_CACHE, tmp.category)
-    assertEquals(RiskClassification.SAFE_CANDIDATE, tmp.risk)
+    assertEquals(FileCategory.TEMP_CACHE, thumbCache.category)
+    assertEquals(RiskClassification.SAFE_CANDIDATE, thumbCache.risk)
 
     val emptyDir = JunkClassifier.classify(
       name = "OldExportFolder",
@@ -81,23 +98,24 @@ class JunkClassifierTest {
   }
 
   @Test
-  fun `old unknown download and apk require review`() {
-    val apk = JunkClassifier.classify(
-      name = "installer.apk",
-      extension = "apk",
-      parentPath = "/storage/emulated/0/Download",
-      sizeBytes = 25_000_000L,
-      modifiedAtMillis = now - 60L * 86_400_000L,
-      mimeType = "application/vnd.android.package-archive",
+  fun `old screenshot and old download are categorized cleanly for review`() {
+    val oldShot = JunkClassifier.classify(
+      name = "Screenshot_20250101-1010.png",
+      extension = "png",
+      parentPath = "/storage/emulated/0/Pictures/Screenshots",
+      sizeBytes = 1_200_000L,
+      modifiedAtMillis = now - 45L * 86_400_000L,
+      mimeType = "image/png",
       isDirectory = false,
       largeFileThresholdBytes = fiftyMb,
       oldDownloadThresholdDays = 30,
+      screenshotAgeDays = 30,
       nowMillis = now
     )
-    assertEquals(FileCategory.APK_INSTALLERS, apk.category)
-    assertEquals(RiskClassification.REVIEW_REQUIRED, apk.risk)
+    assertEquals(FileCategory.SCREENSHOTS, oldShot.category)
+    assertEquals(RiskClassification.REVIEW_REQUIRED, oldShot.risk)
 
-    val oldBin = JunkClassifier.classify(
+    val oldDl = JunkClassifier.classify(
       name = "firmware_dump.bin",
       extension = "bin",
       parentPath = "/storage/emulated/0/Download",
@@ -109,6 +127,7 @@ class JunkClassifierTest {
       oldDownloadThresholdDays = 30,
       nowMillis = now
     )
-    assertEquals(RiskClassification.REVIEW_REQUIRED, oldBin.risk)
+    assertEquals(FileCategory.OLD_DOWNLOADS, oldDl.category)
+    assertEquals(RiskClassification.REVIEW_REQUIRED, oldDl.risk)
   }
 }

@@ -15,10 +15,13 @@
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
 
-    <!-- Optional usage access for StorageStatsManager app size breakdown (APK, data, cache) -->
+    <!-- Optional usage access for per-app storage breakdown (APK, data, cache) -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+
+    <!-- Android 13+ notification permission for scheduled local cleanup reminders -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Official system uninstall confirmation dialog support -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
@@ -51,6 +54,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <receiver
+            android:name="com.nishant.cleanerpro.engine.CleanupReminderReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

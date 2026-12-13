@@ -16,21 +16,12 @@ class CleanerRepository(
   val indexedFiles: Flow<List<IndexedFileItem>> =
     scanDao.observeAllIndexedFiles().map { list -> list.map { it.toDomain() } }
 
-  val apkFiles: Flow<List<IndexedFileItem>> =
-    scanDao.observeApkFiles().map { list -> list.map { it.toDomain() } }
-
-  val hashedFiles: Flow<List<IndexedFileItem>> =
-    scanDao.observeHashedFiles().map { list -> list.map { it.toDomain() } }
-
   val cleanupHistory: Flow<List<CleanupHistoryEntity>> = cleanupHistoryDao.observeHistory()
 
   val safTrees: Flow<List<SafTreeGrant>> =
     safTreeDao.observeSafTrees().map { list -> list.map { it.toDomain() } }
 
   val settings: Flow<CleanerSettings> = preferences.settingsFlow
-
-  fun observeLargeFiles(minBytes: Long): Flow<List<IndexedFileItem>> =
-    scanDao.observeLargeFiles(minBytes).map { list -> list.map { it.toDomain() } }
 
   suspend fun saveScanSnapshot(
     session: ScanSessionEntity,
@@ -42,13 +33,9 @@ class CleanerRepository(
 
   suspend fun removeDeletedKeys(keys: List<String>) {
     if (keys.isEmpty()) return
-    keys.chunked(200).forEach { batch ->
+    keys.chunked(150).forEach { batch ->
       scanDao.deleteFilesByKeys(batch)
     }
-  }
-
-  suspend fun updateHash(uniqueKey: String, sha256: String) {
-    scanDao.updateFileHash(uniqueKey, sha256)
   }
 
   suspend fun recordCleanupHistory(entry: CleanupHistoryEntity) {
@@ -78,15 +65,16 @@ class CleanerRepository(
   suspend fun getSafTreesSnapshot(): List<SafTreeGrant> =
     safTreeDao.getSafTreesSnapshot().map { it.toDomain() }
 
-  suspend fun setLargeFileThresholdBytes(bytes: Long) =
-    preferences.setLargeFileThresholdBytes(bytes)
-
-  suspend fun setOldDownloadThresholdDays(days: Int) =
-    preferences.setOldDownloadThresholdDays(days)
-
-  suspend fun setIncludeEmptyDirs(include: Boolean) =
-    preferences.setIncludeEmptyDirs(include)
-
-  suspend fun setShowSystemApps(show: Boolean) =
-    preferences.setShowSystemApps(show)
+  suspend fun setProfileName(name: String) = preferences.setProfileName(name)
+  suspend fun setThemeMode(mode: AppThemeMode) = preferences.setThemeMode(mode)
+  suspend fun setHapticsEnabled(enabled: Boolean) = preferences.setHapticsEnabled(enabled)
+  suspend fun setReduceMotion(reduce: Boolean) = preferences.setReduceMotion(reduce)
+  suspend fun setRemindersEnabled(enabled: Boolean) = preferences.setRemindersEnabled(enabled)
+  suspend fun setReminderIntervalDays(days: Int) = preferences.setReminderIntervalDays(days)
+  suspend fun setOnboardingCompleted(completed: Boolean) = preferences.setOnboardingCompleted(completed)
+  suspend fun setLargeFileThresholdBytes(bytes: Long) = preferences.setLargeFileThresholdBytes(bytes)
+  suspend fun setOldDownloadThresholdDays(days: Int) = preferences.setOldDownloadThresholdDays(days)
+  suspend fun setScreenshotAgeDays(days: Int) = preferences.setScreenshotAgeDays(days)
+  suspend fun setIncludeEmptyDirs(include: Boolean) = preferences.setIncludeEmptyDirs(include)
+  suspend fun setShowSystemApps(show: Boolean) = preferences.setShowSystemApps(show)
 }

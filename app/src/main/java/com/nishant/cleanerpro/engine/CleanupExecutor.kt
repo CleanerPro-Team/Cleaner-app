@@ -3,6 +3,7 @@ package com.nishant.cleanerpro.engine
 import android.app.PendingIntent
 import android.app.RecoverableSecurityException
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
@@ -22,8 +23,12 @@ import java.io.File
 sealed class CleanupPreparation {
   data class NeedsOsMediaConfirmation(
     val pendingIntent: PendingIntent,
-    val mediaItemsPendingConfirmation: List<IndexedFileItem>,
-    val remainingDirectItems: List<IndexedFileItem>
+    val currentBatchItems: List<IndexedFileItem>,
+    val remainingMediaBatches: List<List<IndexedFileItem>>,
+    val directItems: List<IndexedFileItem>,
+    val accumulatedConfirmedItems: List<IndexedFileItem>,
+    val totalBatches: Int,
+    val currentBatchIndex: Int
   ) : CleanupPreparation()
 
   data class ReadyToExecuteDirect(
@@ -37,7 +42,15 @@ class CleanupExecutor(
   private val repository: CleanerRepository
 ) {
 
-  fun prepareDeletion(selectedItems: List<IndexedFileItem>, allowProtectedOverride: Boolean): CleanupPreparation {
+  companion object {
+    // Keep MediaStore.createDeleteRequest batches small to prevent Binder TransactionTooLargeException
+    private const val MAX_MEDIA_URIS_PER_BATCH = 60
+  }
+
+  fun prepareDeletion(
+    selectedItems: List<IndexedFileItem>,
+    allowProtectedOverride: Boolean
+  ): CleanupPreparation {
     val eligible = if (allowProtectedOverride) {
       selectedItems
     } else {
@@ -45,51 +58,91 @@ class CleanupExecutor(
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      val mediaUrisRequiringDialog = mutableListOf<Uri>()
-      val mediaItemsPending = mutableListOf<IndexedFileItem>()
+      val mediaItemsNeedingDialog = mutableListOf<IndexedFileItem>()
       val directItems = mutableListOf<IndexedFileItem>()
 
       for (item in eligible) {
         val file = File(item.fullPathOrUri)
-        val canDirectDelete = item.accessSource == AccessSource.DIRECT_FILESYSTEM ||
-          item.accessSource == AccessSource.SAF_TREE ||
-          (file.exists() && file.canWrite())
+        val canDirectDelete = when (item.accessSource) {
+          AccessSource.DIRECT_FILESYSTEM, AccessSource.SAF_TREE -> true
+          AccessSource.MEDIA_STORE -> file.exists() && file.canWrite()
+          AccessSource.PHOTO_PICKER -> true
+        }
 
         if (canDirectDelete) {
           directItems.add(item)
         } else if (item.accessSource == AccessSource.MEDIA_STORE && item.contentUri != null) {
-          mediaUrisRequiringDialog.add(Uri.parse(item.contentUri))
-          mediaItemsPending.add(item)
+          mediaItemsNeedingDialog.add(item)
         } else {
           directItems.add(item)
         }
       }
 
-      if (mediaUrisRequiringDialog.isNotEmpty()) {
-        val pendingIntent = MediaStore.createDeleteRequest(
-          context.contentResolver,
-          mediaUrisRequiringDialog
-        )
-        return CleanupPreparation.NeedsOsMediaConfirmation(
-          pendingIntent = pendingIntent,
-          mediaItemsPendingConfirmation = mediaItemsPending,
-          remainingDirectItems = directItems
-        )
+      if (mediaItemsNeedingDialog.isNotEmpty()) {
+        val batches = mediaItemsNeedingDialog.chunked(MAX_MEDIA_URIS_PER_BATCH)
+        val firstBatch = batches.first()
+        val remainingBatches = batches.drop(1)
+        val pendingIntent = createBatchPendingIntent(firstBatch)
+        if (pendingIntent != null) {
+          return CleanupPreparation.NeedsOsMediaConfirmation(
+            pendingIntent = pendingIntent,
+            currentBatchItems = firstBatch,
+            remainingMediaBatches = remainingBatches,
+            directItems = directItems,
+            accumulatedConfirmedItems = emptyList(),
+            totalBatches = batches.size,
+            currentBatchIndex = 1
+          )
+        }
       }
     }
 
     return CleanupPreparation.ReadyToExecuteDirect(selectedItems)
   }
 
+  fun prepareNextMediaBatch(
+    previous: CleanupPreparation.NeedsOsMediaConfirmation,
+    approvedCurrentBatch: Boolean
+  ): CleanupPreparation.NeedsOsMediaConfirmation? {
+    val updatedConfirmed = if (approvedCurrentBatch) {
+      previous.accumulatedConfirmedItems + previous.currentBatchItems
+    } else {
+      previous.accumulatedConfirmedItems
+    }
+    if (previous.remainingMediaBatches.isEmpty()) return null
+    val nextBatch = previous.remainingMediaBatches.first()
+    val pendingIntent = createBatchPendingIntent(nextBatch) ?: return null
+    return CleanupPreparation.NeedsOsMediaConfirmation(
+      pendingIntent = pendingIntent,
+      currentBatchItems = nextBatch,
+      remainingMediaBatches = previous.remainingMediaBatches.drop(1),
+      directItems = previous.directItems,
+      accumulatedConfirmedItems = updatedConfirmed,
+      totalBatches = previous.totalBatches,
+      currentBatchIndex = previous.currentBatchIndex + 1
+    )
+  }
+
+  private fun createBatchPendingIntent(batch: List<IndexedFileItem>): PendingIntent? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    return try {
+      val uris = batch.mapNotNull { it.contentUri?.let(Uri::parse) }
+      if (uris.isEmpty()) null
+      else MediaStore.createDeleteRequest(context.contentResolver, uris)
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
   suspend fun executeCleanup(
     requestedItems: List<IndexedFileItem>,
     allowProtectedOverride: Boolean,
-    alreadyConfirmedMediaItems: List<IndexedFileItem> = emptyList(),
-    mediaDialogApproved: Boolean = false
+    alreadyConfirmedMediaItems: List<IndexedFileItem> = emptyList()
   ): CleanupExecutionResult = withContext(Dispatchers.IO) {
     val freeBefore = volumeInspector.primaryFreeBytes()
-    val outcomes = mutableListOf<CleanupItemOutcome>()
-    val deletedKeys = mutableListOf<String>()
+    val outcomes = ArrayList<CleanupItemOutcome>(requestedItems.size)
+    val deletedKeys = ArrayList<String>(requestedItems.size)
+    val pathsToNotifyMediaScanner = ArrayList<String>()
     var deletedCount = 0
     var failedCount = 0
     var skippedCount = 0
@@ -104,34 +157,23 @@ class CleanupExecutor(
           CleanupItemOutcome(
             item = item,
             status = DeletionStatus.SKIPPED,
-            message = "Skipped: protected item requires explicit review confirmation."
+            message = "Protected file kept safe."
           )
         )
         continue
       }
 
       if (item.uniqueKey in confirmedSet) {
-        if (mediaDialogApproved) {
-          deletedCount++
-          reclaimedExpectedBytes += item.sizeBytes
-          deletedKeys.add(item.uniqueKey)
-          outcomes.add(
-            CleanupItemOutcome(
-              item = item,
-              status = DeletionStatus.DELETED,
-              message = "Deleted via Android MediaStore confirmation."
-            )
+        deletedCount++
+        reclaimedExpectedBytes += item.sizeBytes
+        deletedKeys.add(item.uniqueKey)
+        outcomes.add(
+          CleanupItemOutcome(
+            item = item,
+            status = DeletionStatus.DELETED,
+            message = "Removed via Android confirmation."
           )
-        } else {
-          skippedCount++
-          outcomes.add(
-            CleanupItemOutcome(
-              item = item,
-              status = DeletionStatus.SKIPPED,
-              message = "User cancelled Android deletion confirmation."
-            )
-          )
-        }
+        )
         continue
       }
 
@@ -141,6 +183,9 @@ class CleanupExecutor(
           deletedCount++
           reclaimedExpectedBytes += item.sizeBytes
           deletedKeys.add(item.uniqueKey)
+          if (item.accessSource == AccessSource.DIRECT_FILESYSTEM && !item.isDirectory) {
+            pathsToNotifyMediaScanner.add(item.fullPathOrUri)
+          }
         }
         DeletionStatus.FAILED -> failedCount++
         DeletionStatus.SKIPPED -> skippedCount++
@@ -148,28 +193,38 @@ class CleanupExecutor(
       outcomes.add(CleanupItemOutcome(item = item, status = status, message = message))
     }
 
-    repository.removeDeletedKeys(deletedKeys)
+    if (pathsToNotifyMediaScanner.isNotEmpty()) {
+      pathsToNotifyMediaScanner.chunked(100).forEach { chunk ->
+        runCatching {
+          MediaScannerConnection.scanFile(context, chunk.toTypedArray(), null, null)
+        }
+      }
+    }
+
+    runCatching { repository.removeDeletedKeys(deletedKeys) }
     val freeAfter = volumeInspector.primaryFreeBytes()
 
     val summaryText = buildString {
-      append("Deleted $deletedCount of ${requestedItems.size} items")
+      append("Cleaned $deletedCount item(s)")
       if (skippedCount > 0) append(" • $skippedCount skipped")
-      if (failedCount > 0) append(" • $failedCount failed")
+      if (failedCount > 0) append(" • $failedCount couldn't be removed")
     }
 
-    repository.recordCleanupHistory(
-      CleanupHistoryEntity(
-        timestampMillis = System.currentTimeMillis(),
-        requestedCount = requestedItems.size,
-        deletedCount = deletedCount,
-        failedCount = failedCount,
-        skippedCount = skippedCount,
-        reclaimedExpectedBytes = reclaimedExpectedBytes,
-        storageFreeBeforeBytes = freeBefore,
-        storageFreeAfterBytes = freeAfter,
-        summaryDetails = summaryText
+    runCatching {
+      repository.recordCleanupHistory(
+        CleanupHistoryEntity(
+          timestampMillis = System.currentTimeMillis(),
+          requestedCount = requestedItems.size,
+          deletedCount = deletedCount,
+          failedCount = failedCount,
+          skippedCount = skippedCount,
+          reclaimedExpectedBytes = reclaimedExpectedBytes,
+          storageFreeBeforeBytes = freeBefore,
+          storageFreeAfterBytes = freeAfter,
+          summaryDetails = summaryText
+        )
       )
-    )
+    }
 
     CleanupExecutionResult(
       requestedCount = requestedItems.size,
@@ -189,52 +244,55 @@ class CleanupExecutor(
         AccessSource.DIRECT_FILESYSTEM -> {
           val file = File(item.fullPathOrUri)
           if (!file.exists()) {
-            return DeletionStatus.DELETED to "File already absent from disk."
+            return DeletionStatus.DELETED to "Already removed."
           }
           if (file.isDirectory && file.listFiles()?.isNotEmpty() == true) {
-            return DeletionStatus.SKIPPED to "Directory is no longer empty; skipped."
+            return DeletionStatus.SKIPPED to "Folder is no longer empty."
           }
           val ok = file.delete()
           if (ok && !file.exists()) {
-            DeletionStatus.DELETED to "Verified deleted from shared storage."
+            DeletionStatus.DELETED to "Removed from storage."
           } else {
-            DeletionStatus.FAILED to "Filesystem denied delete permission."
+            DeletionStatus.FAILED to "Storage denied deletion."
           }
         }
         AccessSource.SAF_TREE -> {
           val uriStr = item.contentUri
-            ?: return DeletionStatus.FAILED to "Missing SAF document URI."
+            ?: return DeletionStatus.FAILED to "Missing folder link."
           val ok = DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(uriStr))
           if (ok) {
-            DeletionStatus.DELETED to "Verified deleted via SAF document provider."
+            DeletionStatus.DELETED to "Removed from selected folder."
           } else {
-            DeletionStatus.FAILED to "SAF provider could not delete item."
+            DeletionStatus.FAILED to "Folder provider could not delete."
           }
         }
         AccessSource.MEDIA_STORE -> {
           val file = File(item.fullPathOrUri)
           if (file.exists() && file.canWrite() && file.delete()) {
-            return DeletionStatus.DELETED to "Verified deleted from storage."
+            item.contentUri?.let { uriStr ->
+              runCatching { context.contentResolver.delete(Uri.parse(uriStr), null, null) }
+            }
+            return DeletionStatus.DELETED to "Removed from storage."
           }
           val uriStr = item.contentUri
-            ?: return DeletionStatus.FAILED to "Missing MediaStore URI."
+            ?: return DeletionStatus.FAILED to "Missing media reference."
           val rows = context.contentResolver.delete(Uri.parse(uriStr), null, null)
           if (rows > 0) {
-            DeletionStatus.DELETED to "Verified deleted via MediaStore."
+            DeletionStatus.DELETED to "Removed from media library."
           } else {
-            DeletionStatus.FAILED to "MediaStore reported 0 rows deleted."
+            DeletionStatus.FAILED to "Needs Android confirmation or permission."
           }
         }
         AccessSource.PHOTO_PICKER -> {
-          DeletionStatus.SKIPPED to "Photo Picker grants read-only access."
+          DeletionStatus.SKIPPED to "Picked photos are view-only."
         }
       }
-    } catch (rse: RecoverableSecurityException) {
-      DeletionStatus.FAILED to "Scoped storage confirmation required (${rse.userAction.title})."
-    } catch (se: SecurityException) {
-      DeletionStatus.FAILED to "Access denied by Android scoped storage: ${se.localizedMessage ?: "SecurityException"}"
-    } catch (e: Exception) {
-      DeletionStatus.FAILED to (e.localizedMessage ?: "Deletion failed")
+    } catch (_: RecoverableSecurityException) {
+      DeletionStatus.FAILED to "Permission needed to remove this item."
+    } catch (_: SecurityException) {
+      DeletionStatus.FAILED to "Protected by Android storage rules."
+    } catch (t: Throwable) {
+      DeletionStatus.FAILED to (t.localizedMessage ?: "Could not delete item.")
     }
   }
 }

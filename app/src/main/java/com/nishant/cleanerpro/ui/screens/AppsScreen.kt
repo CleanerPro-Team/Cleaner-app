@@ -64,10 +64,12 @@ fun AppsScreen(
   onToggleSystemApps: (Boolean) -> Unit,
   onOpenAppInfo: (String) -> Unit,
   onUninstallApp: (String) -> Unit,
-  onNavigateToPermissions: () -> Unit,
+  onRequestUsageAccess: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
+  val haptics = state.settings.hapticsEnabled
+  val reduceMotion = state.settings.reduceMotion
 
   LaunchedEffect(Unit) {
     onLoadApps()
@@ -79,7 +81,7 @@ fun AppsScreen(
   ) {
     LazyColumn(
       modifier = Modifier
-        .widthIn(max = if (isExpandedWidth) 1040.dp else 640.dp)
+        .widthIn(max = if (isExpandedWidth) 1040.dp else 620.dp)
         .fillMaxSize(),
       contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -92,45 +94,54 @@ fun AppsScreen(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "App Analyzer",
-              style = MaterialTheme.typography.headlineMedium
+              text = "App Storage",
+              style = MaterialTheme.typography.headlineMedium,
+              color = glass.textPrimary
             )
             Text(
-              text = "Launchable apps via PackageManager & StorageStatsManager",
+              text = "See which apps use the most storage & cache",
               style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
+              color = glass.textSecondary
             )
           }
           IconButton(onClick = onLoadApps, modifier = Modifier.testTag("refresh_apps_button")) {
-            Icon(Icons.Outlined.Refresh, contentDescription = "Refresh app list")
+            Icon(Icons.Outlined.Refresh, contentDescription = "Refresh apps", tint = glass.textPrimary)
           }
         }
       }
 
       if (!state.permissions.isUsageAccessGranted) {
         item {
-          GlassCard(elevated = true, modifier = Modifier.fillMaxWidth()) {
+          GlassCard(
+            elevated = true,
+            hapticsEnabled = haptics,
+            reduceMotion = reduceMotion,
+            modifier = Modifier.fillMaxWidth()
+          ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-              Icon(Icons.Outlined.Info, contentDescription = null, tint = glass.reviewAmber)
+              Icon(Icons.Outlined.Info, contentDescription = null, tint = glass.warningAmber)
               Column(modifier = Modifier.weight(1f)) {
                 Text(
-                  text = "Usage Access required for app size breakdown",
-                  style = MaterialTheme.typography.titleMedium
+                  text = "Allow App Size Access",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = glass.textPrimary
                 )
                 Text(
-                  text = "Without Usage Access, Cleaner Pro reports measurements honestly as Unavailable instead of fabricating sizes.",
+                  text = "Needed by Android to show real App, Data, and Cache sizes.",
                   style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                  color = glass.textSecondary
                 )
               }
               GlassActionButton(
-                text = "Access",
+                text = "Allow",
                 isPrimary = false,
-                onClick = onNavigateToPermissions
+                hapticsEnabled = haptics,
+                reduceMotion = reduceMotion,
+                onClick = onRequestUsageAccess
               )
             }
           }
@@ -138,15 +149,21 @@ fun AppsScreen(
       }
 
       item {
-        GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
+        GlassCard(
+          hapticsEnabled = haptics,
+          reduceMotion = reduceMotion,
+          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+          modifier = Modifier.fillMaxWidth()
+        ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
           ) {
             Text(
-              text = "Include launchable system apps",
-              style = MaterialTheme.typography.bodyMedium
+              text = "Show built-in system apps",
+              style = MaterialTheme.typography.bodyMedium,
+              color = glass.textPrimary
             )
             Switch(
               checked = state.settings.showSystemApps,
@@ -157,17 +174,16 @@ fun AppsScreen(
       }
 
       if (state.appsLoading) {
-        items(5) {
-          SkeletonGlassRow()
-        }
+        items(5) { SkeletonGlassRow() }
       } else if (state.installedApps.isEmpty()) {
         item {
           GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
               Icon(Icons.Outlined.Apps, contentDescription = null, tint = glass.accentBlue)
               Text(
-                text = "No queryable launchable apps found under current package visibility filter.",
-                style = MaterialTheme.typography.bodyMedium
+                text = "No apps visible under current filter.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = glass.textSecondary
               )
             }
           }
@@ -176,13 +192,15 @@ fun AppsScreen(
         items(state.installedApps, key = { it.packageName }) { app ->
           AppRowCard(
             app = app,
+            haptics = haptics,
+            reduceMotion = reduceMotion,
             onOpenDetails = { onOpenAppInfo(app.packageName) },
             onUninstall = { onUninstallApp(app.packageName) }
           )
         }
       }
 
-      item { Spacer(modifier = Modifier.height(88.dp)) }
+      item { Spacer(modifier = Modifier.height(92.dp)) }
     }
   }
 }
@@ -190,6 +208,8 @@ fun AppsScreen(
 @Composable
 private fun AppRowCard(
   app: InstalledAppInfo,
+  haptics: Boolean,
+  reduceMotion: Boolean,
   onOpenDetails: () -> Unit,
   onUninstall: () -> Unit
 ) {
@@ -204,7 +224,12 @@ private fun AppRowCard(
     }
   }
 
-  GlassCard(modifier = Modifier.fillMaxWidth()) {
+  GlassCard(
+    onClick = onOpenDetails,
+    hapticsEnabled = haptics,
+    reduceMotion = reduceMotion,
+    modifier = Modifier.fillMaxWidth()
+  ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -214,13 +239,13 @@ private fun AppRowCard(
         Image(
           bitmap = appIcon!!,
           contentDescription = app.appName,
-          modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+          modifier = Modifier.size(46.dp).clip(RoundedCornerShape(14.dp))
         )
       } else {
         Box(
           modifier = Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .size(46.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(glass.accentBlue.copy(alpha = 0.12f)),
           contentAlignment = Alignment.Center
         ) {
@@ -232,30 +257,30 @@ private fun AppRowCard(
         Text(
           text = app.appName,
           style = MaterialTheme.typography.titleMedium,
+          color = glass.textPrimary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
         Text(
-          text = "${app.packageName} • v${app.versionName ?: app.versionCode.toString()}",
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          text = "Version ${app.versionName ?: app.versionCode.toString()}",
+          style = MaterialTheme.typography.bodySmall,
+          color = glass.textSecondary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         if (app.statsAvailable) {
-          val extPart = app.externalCacheBytes?.let { " • ExtCache ${FormatUtils.formatBytes(it)}" } ?: ""
           Text(
-            text = "APK ${FormatUtils.formatBytes(app.appBytes ?: 0L)} • Data ${FormatUtils.formatBytes(app.dataBytes ?: 0L)} • Cache ${FormatUtils.formatBytes(app.cacheBytes ?: 0L)}$extPart",
+            text = "App ${FormatUtils.formatBytes(app.appBytes ?: 0L)} • Data ${FormatUtils.formatBytes(app.dataBytes ?: 0L)} • Cache ${FormatUtils.formatBytes(app.cacheBytes ?: 0L)}",
             style = MaterialTheme.typography.bodySmall,
             color = glass.accentBlue,
             fontWeight = FontWeight.Medium
           )
         } else {
           Text(
-            text = "Storage breakdown: ${app.statsUnavailableReason ?: "Unavailable"}",
+            text = "Size unavailable — allow App Size Access above",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = glass.textTertiary
           )
         }
       }
@@ -264,15 +289,16 @@ private fun AppRowCard(
         IconButton(onClick = onOpenDetails) {
           Icon(
             imageVector = Icons.Outlined.Settings,
-            contentDescription = "Open Android app storage settings"
+            contentDescription = "Manage app storage and cache",
+            tint = glass.textSecondary
           )
         }
         if (!app.isSystemApp) {
           IconButton(onClick = onUninstall) {
             Icon(
               imageVector = Icons.Outlined.DeleteOutline,
-              contentDescription = "Launch Android uninstall confirmation",
-              tint = glass.dangerRose
+              contentDescription = "Uninstall app",
+              tint = glass.dangerRed
             )
           }
         }

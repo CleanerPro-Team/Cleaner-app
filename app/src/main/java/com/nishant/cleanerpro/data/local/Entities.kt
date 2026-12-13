@@ -74,6 +74,70 @@ data class SafTreeEntity(
   val grantedAtMillis: Long
 )
 
+@Entity(tableName = "storage_snapshots")
+data class StorageSnapshotEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val timestampMillis: Long,
+  val totalBytes: Long,
+  val usedBytes: Long,
+  val freeBytes: Long,
+  val safeJunkBytes: Long,
+  val duplicateBytes: Long
+)
+
+@Entity(tableName = "recycle_bin")
+data class RecycleBinEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val originalName: String,
+  val originalPath: String,
+  val trashFilePath: String,
+  val sizeBytes: Long,
+  val deletedAtMillis: Long,
+  val expiresAtMillis: Long,
+  val mimeType: String?
+)
+
+@Entity(tableName = "vault_items")
+data class VaultItemEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val originalName: String,
+  val vaultFilePath: String,
+  val originalPath: String,
+  val mimeType: String?,
+  val sizeBytes: Long,
+  val addedAtMillis: Long,
+  val ivBase64: String
+)
+
+@Entity(tableName = "favorite_folders")
+data class FavoriteFolderEntity(
+  @PrimaryKey val pathOrUri: String,
+  val displayName: String,
+  val isSafTree: Boolean,
+  val addedAtMillis: Long
+)
+
+@Entity(tableName = "battery_telemetry")
+data class BatteryTelemetryEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val timestampMillis: Long,
+  val batteryPercent: Int,
+  val tempCelsius: Float,
+  val statusLabel: String,
+  val plugLabel: String,
+  val voltageMv: Int
+)
+
+@Entity(tableName = "automation_alerts")
+data class AutomationAlertEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val timestampMillis: Long,
+  val alertType: String,
+  val title: String,
+  val body: String,
+  val isRead: Boolean = false
+)
+
 fun IndexedFileEntity.toDomain(): IndexedFileItem =
   IndexedFileItem(
     uniqueKey = uniqueKey,

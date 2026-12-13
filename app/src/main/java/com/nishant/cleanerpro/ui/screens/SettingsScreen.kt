@@ -66,6 +66,7 @@ fun SettingsScreen(
   onClearLocalAccount: () -> Unit,
   onSetThemeMode: (AppThemeMode) -> Unit,
   onSetHapticsEnabled: (Boolean) -> Unit,
+  onSetSoundEffectsEnabled: (Boolean) -> Unit,
   onSetReduceMotion: (Boolean) -> Unit,
   onToggleReminders: (Boolean) -> Unit,
   onSetReminderIntervalDays: (Int) -> Unit,
@@ -73,10 +74,13 @@ fun SettingsScreen(
   onSetScreenshotAgeDays: (Int) -> Unit,
   onToggleIncludeEmptyDirs: (Boolean) -> Unit,
   onAddSafFolder: () -> Unit,
+  onAddSdCard: () -> Unit,
   onRemoveSafFolder: (String) -> Unit,
   onRequestStorageAccess: () -> Unit,
   onRequestUsageAccess: () -> Unit,
   onRequestNotificationPermission: () -> Unit,
+  onExportBackup: () -> Unit,
+  onImportBackup: () -> Unit,
   onClearLocalHistory: () -> Unit,
   onReopenOnboarding: () -> Unit,
   modifier: Modifier = Modifier
@@ -196,6 +200,11 @@ fun SettingsScreen(
             label = "Gentle touch vibrations (Haptics)",
             checked = state.settings.hapticsEnabled,
             onCheckedChange = onSetHapticsEnabled
+          )
+          SettingSwitchRow(
+            label = "Payment-style cleanup success chime",
+            checked = state.settings.soundEffectsEnabled,
+            onCheckedChange = onSetSoundEffectsEnabled
           )
           SettingSwitchRow(
             label = "Reduce animations (Battery & Motion saver)",
@@ -336,15 +345,40 @@ fun SettingsScreen(
           }
 
           Spacer(modifier = Modifier.height(10.dp))
-          GlassActionButton(
-            text = "Add Extra Folder",
-            icon = Icons.Outlined.CreateNewFolder,
-            isPrimary = false,
-            hapticsEnabled = haptics,
-            reduceMotion = reduceMotion,
-            onClick = onAddSafFolder,
-            modifier = Modifier.fillMaxWidth().testTag("add_saf_folder_button")
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassActionButton(
+              text = "Add Subfolder",
+              icon = Icons.Outlined.CreateNewFolder,
+              isPrimary = false,
+              hapticsEnabled = haptics,
+              reduceMotion = reduceMotion,
+              onClick = onAddSafFolder,
+              modifier = Modifier.weight(1f).testTag("add_saf_folder_button")
+            )
+            GlassActionButton(
+              text = "Pick SD Card",
+              isPrimary = false,
+              hapticsEnabled = haptics,
+              reduceMotion = reduceMotion,
+              onClick = onAddSdCard,
+              modifier = Modifier.weight(1f)
+            )
+          }
+          Spacer(modifier = Modifier.height(6.dp))
+          Text(
+            text = "Android 11–16 blocks picking the Internal Root, Downloads, or Android/data folders. Enable Deep Storage Access above for full internal scanning.",
+            style = MaterialTheme.typography.bodySmall,
+            color = glass.textTertiary
           )
+
+          if (state.permissions.accessibleLocations.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+              text = "Accessible: ${state.permissions.accessibleLocations.joinToString(" • ")}",
+              style = MaterialTheme.typography.bodySmall,
+              color = glass.accentMint
+            )
+          }
 
           if (state.permissions.grantedSafTrees.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
@@ -369,7 +403,7 @@ fun SettingsScreen(
         }
       }
 
-      // Privacy & History
+      // Privacy & History & Backup
       item {
         GlassCard(
           hapticsEnabled = haptics,
@@ -378,7 +412,7 @@ fun SettingsScreen(
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Outlined.Lock, contentDescription = null, tint = glass.accentMint)
-            Text(text = "Privacy & History", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+            Text(text = "Privacy, Backup & History", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
           }
           Spacer(modifier = Modifier.height(6.dp))
           Text(
@@ -387,6 +421,25 @@ fun SettingsScreen(
             color = glass.textSecondary
           )
           Spacer(modifier = Modifier.height(12.dp))
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GlassActionButton(
+              text = "Export Backup",
+              isPrimary = false,
+              hapticsEnabled = haptics,
+              reduceMotion = reduceMotion,
+              onClick = onExportBackup,
+              modifier = Modifier.weight(1f)
+            )
+            GlassActionButton(
+              text = "Import Backup",
+              isPrimary = false,
+              hapticsEnabled = haptics,
+              reduceMotion = reduceMotion,
+              onClick = onImportBackup,
+              modifier = Modifier.weight(1f)
+            )
+          }
+          Spacer(modifier = Modifier.height(10.dp))
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassActionButton(
               text = "Welcome Guide",

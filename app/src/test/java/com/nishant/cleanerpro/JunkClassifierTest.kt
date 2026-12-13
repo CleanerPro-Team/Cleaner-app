@@ -130,4 +130,37 @@ class JunkClassifierTest {
     assertEquals(FileCategory.OLD_DOWNLOADS, oldDl.category)
     assertEquals(RiskClassification.REVIEW_REQUIRED, oldDl.risk)
   }
+
+  @Test
+  fun `screen recordings and whatsapp media are categorized accurately`() {
+    val recording = JunkClassifier.classify(
+      name = "Screen_Recording_20250101.mp4",
+      extension = "mp4",
+      parentPath = "/storage/emulated/0/Movies/Screen recordings",
+      sizeBytes = 64_000_000L,
+      modifiedAtMillis = now - 10L * 86_400_000L,
+      mimeType = "video/mp4",
+      isDirectory = false,
+      largeFileThresholdBytes = fiftyMb,
+      oldDownloadThresholdDays = 30,
+      nowMillis = now
+    )
+    assertEquals(FileCategory.SCREEN_RECORDINGS, recording.category)
+    assertEquals(RiskClassification.REVIEW_REQUIRED, recording.risk)
+
+    val waMedia = JunkClassifier.classify(
+      name = "IMG-20250101-WA0001.jpg",
+      extension = "jpg",
+      parentPath = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/Sent",
+      sizeBytes = 420_000L,
+      modifiedAtMillis = now - 25L * 86_400_000L,
+      mimeType = "image/jpeg",
+      isDirectory = false,
+      largeFileThresholdBytes = fiftyMb,
+      oldDownloadThresholdDays = 30,
+      nowMillis = now
+    )
+    assertEquals(FileCategory.WHATSAPP_MEDIA, waMedia.category)
+    assertEquals(RiskClassification.REVIEW_REQUIRED, waMedia.risk)
+  }
 }

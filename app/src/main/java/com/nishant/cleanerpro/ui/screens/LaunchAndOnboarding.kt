@@ -343,7 +343,9 @@ fun OnboardingFlow(
   reduceMotion: Boolean,
   onSaveLocalAccount: (name: String, deviceLabel: String, avatarId: Int, goalFreeGb: Int) -> Unit,
   onRequestStorageAccess: () -> Unit,
+  onRequestMediaAccess: () -> Unit,
   onAddFolder: () -> Unit,
+  onAddSdCard: () -> Unit,
   onRequestNotifications: () -> Unit,
   onRequestUsageAccess: () -> Unit,
   onFinish: () -> Unit
@@ -422,7 +424,9 @@ fun OnboardingFlow(
           else -> OnboardingPermissionsPanel(
             permissions = permissions,
             onRequestStorageAccess = onRequestStorageAccess,
+            onRequestMediaAccess = onRequestMediaAccess,
             onAddFolder = onAddFolder,
+            onAddSdCard = onAddSdCard,
             onRequestNotifications = onRequestNotifications,
             onRequestUsageAccess = onRequestUsageAccess
           )
@@ -676,7 +680,9 @@ private fun ProofPill(text: String) {
 private fun OnboardingPermissionsPanel(
   permissions: PermissionSnapshot,
   onRequestStorageAccess: () -> Unit,
+  onRequestMediaAccess: () -> Unit,
   onAddFolder: () -> Unit,
+  onAddSdCard: () -> Unit,
   onRequestNotifications: () -> Unit,
   onRequestUsageAccess: () -> Unit
 ) {
@@ -694,39 +700,71 @@ private fun OnboardingPermissionsPanel(
     verticalArrangement = Arrangement.Center
   ) {
     Text(
-      text = "Quick Permissions Setup",
+      text = "Storage & Safety Setup",
       style = MaterialTheme.typography.headlineMedium,
       color = glass.textPrimary
     )
     Spacer(modifier = Modifier.height(6.dp))
     Text(
-      text = "Allow access so Cleaner Pro can scan hidden cache and show real storage numbers right away.",
+      text = "Enable Deep Storage Access in Android Settings so Cleaner Pro scans internal folders automatically—without the Android folder picker restriction.",
       style = MaterialTheme.typography.bodyMedium,
       color = glass.textSecondary
     )
-    Spacer(modifier = Modifier.height(16.dp))
+    Spacer(modifier = Modifier.height(14.dp))
 
     PermissionQuickRow(
-      title = "Deep Storage Access",
-      subtitle = "Find hidden cache, old APKs, blank files & Downloads",
+      title = "Deep Storage Access (Recommended)",
+      subtitle = if (storageGranted) {
+        "Granted — full internal & Downloads scanning enabled"
+      } else {
+        "Allows scanning Downloads, WhatsApp, APKs & hidden cache directly"
+      },
       granted = storageGranted,
       icon = Icons.Outlined.FolderOpen,
       onClick = onRequestStorageAccess
     )
     Spacer(modifier = Modifier.height(10.dp))
 
+    if (!storageGranted) {
+      PermissionQuickRow(
+        title = "Photos, Videos & Audio Access",
+        subtitle = if (permissions.isMediaReadGranted) {
+          "Media Library granted"
+        } else {
+          "Alternative access to Photos, Videos, Screen Recordings & Audio"
+        },
+        granted = permissions.isMediaReadGranted,
+        icon = Icons.Outlined.FolderOpen,
+        onClick = onRequestMediaAccess
+      )
+      Spacer(modifier = Modifier.height(10.dp))
+    }
+
     PermissionQuickRow(
-      title = "Pick Specific Folder",
-      subtitle = if (permissions.grantedSafTrees.isEmpty()) "Optional folder access without full storage access" else "${permissions.grantedSafTrees.size} folder(s) ready",
+      title = "Add Subfolder or SD Card",
+      subtitle = if (permissions.grantedSafTrees.isEmpty()) {
+        "Optional: pick Documents or SD Card (Android blocks Internal Root / Android/data)"
+      } else {
+        "${permissions.grantedSafTrees.size} folder(s) ready"
+      },
       granted = permissions.grantedSafTrees.isNotEmpty(),
       icon = Icons.Outlined.CreateNewFolder,
       onClick = onAddFolder
     )
-    Spacer(modifier = Modifier.height(10.dp))
+    Spacer(modifier = Modifier.height(8.dp))
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.End
+    ) {
+      TextButton(onClick = onAddSdCard) {
+        Text("Pick Removable SD Card", color = glass.accentBlue)
+      }
+    }
 
     if (permissions.isNotificationPermissionRequired) {
       PermissionQuickRow(
-        title = "Cleanup Reminders",
+        title = "Cleanup & Battery Alerts",
         subtitle = "Get timely storage checkup alerts when space runs low",
         granted = permissions.isNotificationPermissionGranted,
         icon = Icons.Outlined.NotificationsActive,
@@ -736,12 +774,34 @@ private fun OnboardingPermissionsPanel(
     }
 
     PermissionQuickRow(
-      title = "App Size Breakdown",
-      subtitle = "See exact APK, Data & Cache size for each installed app",
+      title = "App Size & Screen-On Access",
+      subtitle = "See exact APK/Data/Cache sizes and real daily screen-on time",
       granted = permissions.isUsageAccessGranted,
       icon = Icons.Outlined.QueryStats,
       onClick = onRequestUsageAccess
     )
+
+    if (permissions.accessibleLocations.isNotEmpty()) {
+      Spacer(modifier = Modifier.height(12.dp))
+      GlassCard(
+        contentPadding = PaddingValues(12.dp),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        Text(
+          text = "Currently Accessible Storage",
+          style = MaterialTheme.typography.labelLarge,
+          color = glass.accentMint
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        permissions.accessibleLocations.forEach { loc ->
+          Text(
+            text = "• $loc",
+            style = MaterialTheme.typography.bodySmall,
+            color = glass.textSecondary
+          )
+        }
+      }
+    }
   }
 }
 

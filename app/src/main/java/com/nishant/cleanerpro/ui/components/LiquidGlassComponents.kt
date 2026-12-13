@@ -683,6 +683,8 @@ fun categoryTileAppearance(
   FileCategory.BLANK_CORRUPTED -> Triple(glass.accentRose.copy(alpha = 0.16f), glass.accentRose, Icons.Outlined.BrokenImage)
   FileCategory.EMPTY_DIRS -> Triple(glass.accentMint.copy(alpha = 0.14f), glass.accentMint, Icons.Outlined.Folder)
   FileCategory.SCREENSHOTS -> Triple(glass.accentSky.copy(alpha = 0.18f), glass.accentBlue, Icons.Outlined.Screenshot)
+  FileCategory.SCREEN_RECORDINGS -> Triple(glass.accentPeach.copy(alpha = 0.20f), glass.accentPeach, Icons.Outlined.VideoFile)
+  FileCategory.WHATSAPP_MEDIA -> Triple(glass.accentMint.copy(alpha = 0.18f), glass.accentMint, Icons.Outlined.Image)
   FileCategory.OLD_DOWNLOADS -> Triple(glass.accentPeach.copy(alpha = 0.22f), glass.warningAmber, Icons.Outlined.Folder)
   FileCategory.APK_INSTALLERS -> Triple(glass.warningAmber.copy(alpha = 0.18f), glass.warningAmber, Icons.Outlined.Android)
   FileCategory.IMAGES -> Triple(glass.accentLavender.copy(alpha = 0.18f), glass.accentLavender, Icons.Outlined.Image)

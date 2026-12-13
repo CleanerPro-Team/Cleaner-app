@@ -159,6 +159,39 @@ object JunkClassifier {
       )
     }
 
+    // Screen recordings detection (REVIEW_REQUIRED, helpful media organizer bucket)
+    val isScreenRecording = (category == FileCategory.VIDEOS) && (
+      lowerPath.contains("/screen recordings") ||
+        lowerPath.contains("/screenrecordings") ||
+        lowerName.startsWith("screen_recording") ||
+        lowerName.startsWith("screen-recording") ||
+        lowerName.startsWith("screenrecord")
+      )
+    if (isScreenRecording) {
+      return ClassificationDecision(
+        category = FileCategory.SCREEN_RECORDINGS,
+        risk = RiskClassification.REVIEW_REQUIRED,
+        reason = "Screen recording (${FormatUtils.formatBytes(sizeBytes)}) — review to free space.",
+        cleanupScore = if (sizeBytes >= largeFileThresholdBytes) 72 else 48
+      )
+    }
+
+    // WhatsApp media organizer bucket (Sent copies are especially good review picks)
+    val isWhatsApp = lowerPath.contains("/whatsapp/media") || lowerPath.contains("/com.whatsapp/whatsapp/media")
+    if (isWhatsApp && (category == FileCategory.IMAGES || category == FileCategory.VIDEOS || category == FileCategory.AUDIO || category == FileCategory.DOCUMENTS)) {
+      val isSent = lowerPath.endsWith("/sent") || lowerPath.contains("/sent/")
+      return ClassificationDecision(
+        category = FileCategory.WHATSAPP_MEDIA,
+        risk = if (isSent) RiskClassification.REVIEW_REQUIRED else RiskClassification.PROTECTED,
+        reason = if (isSent) {
+          "WhatsApp Sent copy (${FormatUtils.formatBytes(sizeBytes)}) — review if already backed up."
+        } else {
+          "WhatsApp media file kept safe unless you choose to review."
+        },
+        cleanupScore = if (isSent) 64 else 20
+      )
+    }
+
     // Personal media & documents are never auto-classified as safe junk
     if (category == FileCategory.IMAGES || category == FileCategory.VIDEOS || category == FileCategory.AUDIO) {
       return ClassificationDecision(
@@ -232,7 +265,7 @@ object JunkClassifier {
       cleanExt in audioExts || mime.startsWith("audio/") -> FileCategory.AUDIO
       cleanExt in documentExts || mime.startsWith("text/") || mime == "application/pdf" ->
         FileCategory.DOCUMENTS
-      cleanExt in archiveExts || mime.contains("zip") || mime.contains("compressed") ->
+      cleanExt in archiveExts || mime.contains("zip") || mime.contains("compressed") || mime.contains("rar") ->
         FileCategory.ARCHIVES
       else -> FileCategory.OTHER
     }

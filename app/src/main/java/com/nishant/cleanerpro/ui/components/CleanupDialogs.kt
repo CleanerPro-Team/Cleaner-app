@@ -1,9 +1,21 @@
 package com.nishant.cleanerpro.ui.components
 
+import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,13 +29,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -32,18 +47,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -57,12 +79,21 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.nishant.cleanerpro.domain.model.CleanupExecutionResult
-import com.nishant.cleanerpro.domain.model.FileCategory
+import com.nishant.cleanerpro.domain.model.ExifMetadataInfo
 import com.nishant.cleanerpro.domain.model.IndexedFileItem
 import com.nishant.cleanerpro.domain.model.RiskClassification
+import com.nishant.cleanerpro.engine.FileThumbnailResolver
 import com.nishant.cleanerpro.engine.FormatUtils
+import com.nishant.cleanerpro.engine.SoundFeedbackEngine
+import com.nishant.cleanerpro.engine.StorageIntelligenceEngine
+import com.nishant.cleanerpro.engine.ThumbnailKind
 import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,7 +115,6 @@ fun CleanupReviewBottomSheet(
       .sumOf { it.sizeBytes }
   }
 
-  // DESIGN.md 4.5 & 6.5: Opaque sheet for destructive clarity
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     containerColor = glass.surfaceWhite,
@@ -211,117 +241,268 @@ fun CleanupReviewBottomSheet(
 }
 
 /**
- * Compact, satisfying Mint Success Bloom from DESIGN.md (6.11 & 8.4)
- * Shows a clean summary without a giant wall of file details.
+ * Deliberately paced, Google Pay / PhonePe / Paytm inspired verification confirmation:
+ * 1) Outward glowing sonar ripples + calm spring scale-in of emerald shield circle
+ * 2) Smooth vector stroke-drawn checkmark tick (~820ms) + radiating particle confetti
+ * 3) Satisfying payment-style harmonic verification chime + haptic pulse
+ * 4) Rolling reclaimed storage byte counter & verified badge reveal
  */
 @Composable
 fun CleanupVerificationDialog(
   result: CleanupExecutionResult,
   hapticsEnabled: Boolean = true,
+  soundEffectsEnabled: Boolean = true,
   reduceMotion: Boolean = false,
   onDismiss: () -> Unit
 ) {
   val glass = LocalGlassTokens.current
+  val context = LocalContext.current
   val haptics = LocalHapticFeedback.current
-  var trigger by remember { mutableStateOf(false) }
 
-  LaunchedEffect(Unit) {
-    trigger = true
-    if (hapticsEnabled) {
-      haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+  val badgeScale = remember { Animatable(if (reduceMotion) 1f else 0.25f) }
+  val rippleProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
+  val checkDrawProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
+  val particleBurst = remember { Animatable(if (reduceMotion) 1f else 0f) }
+  val byteCountProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
+  var showDetails by remember { mutableStateOf(reduceMotion) }
+
+  LaunchedEffect(result) {
+    if (reduceMotion) {
+      if (result.deletedCount > 0) {
+        SoundFeedbackEngine.playPaymentStyleSuccessChime(context, soundEffectsEnabled)
+      }
+      showDetails = true
+      return@LaunchedEffect
     }
+
+    // Play the crisp payment verification sound just as the circle lands & tick starts
+    launch {
+      delay(220L)
+      if (result.deletedCount > 0) {
+        SoundFeedbackEngine.playPaymentStyleSuccessChime(context, soundEffectsEnabled)
+      }
+      if (hapticsEnabled) {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+      }
+    }
+
+    // Stage 1: Badge & outward sonar wave (slowed, lush pacing)
+    launch {
+      badgeScale.animateTo(
+        targetValue = 1f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessLow)
+      )
+    }
+    launch {
+      rippleProgress.animateTo(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 1250, easing = FastOutSlowInEasing)
+      )
+    }
+
+    // Stage 2: Smooth stroke-drawn checkmark after badge opens
+    delay(320L)
+    launch {
+      checkDrawProgress.animateTo(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 820, easing = FastOutSlowInEasing)
+      )
+    }
+
+    // Stage 3: Gentle confetti burst + byte counter roll-up
+    delay(300L)
+    showDetails = true
+    launch {
+      particleBurst.animateTo(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 1050, easing = FastOutSlowInEasing)
+      )
+    }
+    byteCountProgress.animateTo(
+      targetValue = 1f,
+      animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing)
+    )
   }
 
-  val bloomScale by animateFloatAsState(
-    targetValue = if (trigger || reduceMotion) 1.35f else 0.6f,
-    animationSpec = tween(if (reduceMotion) 0 else 650),
-    label = "bloom_scale"
+  val haloSpin by rememberInfiniteTransition(label = "halo_spin").animateFloat(
+    initialValue = 0f,
+    targetValue = 360f,
+    animationSpec = infiniteRepeatable(tween(7500, easing = LinearEasing), RepeatMode.Restart),
+    label = "spin_deg"
   )
-  val checkScale by animateFloatAsState(
-    targetValue = if (trigger || reduceMotion) 1f else 0.4f,
-    animationSpec = spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessMediumLow),
-    label = "check_scale"
-  )
+
+  val displayedBytes = (result.reclaimedSelectedBytes * byteCountProgress.value).toLong()
 
   AlertDialog(
     onDismissRequest = onDismiss,
     containerColor = glass.surfaceWhite,
-    shape = RoundedCornerShape(32.dp),
+    shape = RoundedCornerShape(34.dp),
     title = null,
     text = {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
       ) {
+        // Payment-Style Checkmark Canvas Stage
         Box(
-          modifier = Modifier.size(104.dp),
+          modifier = Modifier.size(144.dp),
           contentAlignment = Alignment.Center
         ) {
-          Box(
-            modifier = Modifier
-              .size(92.dp)
-              .graphicsLayer {
-                scaleX = bloomScale
-                scaleY = bloomScale
-              }
-              .clip(CircleShape)
-              .background(glass.accentMint.copy(alpha = 0.16f))
-          )
-          Box(
-            modifier = Modifier
-              .size(64.dp)
-              .graphicsLayer {
-                scaleX = checkScale
-                scaleY = checkScale
-              }
-              .clip(CircleShape)
-              .background(glass.accentMint),
-            contentAlignment = Alignment.Center
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Check,
-              contentDescription = "Cleanup complete",
-              tint = Color.White,
-              modifier = Modifier.size(34.dp)
+          Canvas(modifier = Modifier.size(144.dp)) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val baseRadius = size.minDimension * 0.27f
+
+            // Concentric sonar verification waves
+            val r1 = baseRadius + (size.minDimension * 0.22f) * rippleProgress.value
+            val a1 = ((1f - rippleProgress.value) * 0.42f).coerceIn(0f, 1f)
+            drawCircle(
+              color = glass.accentMint.copy(alpha = a1),
+              radius = r1,
+              center = center,
+              style = Stroke(width = 4.dp.toPx())
             )
+
+            val wave2 = ((rippleProgress.value - 0.18f) / 0.82f).coerceIn(0f, 1f)
+            if (wave2 > 0f) {
+              drawCircle(
+                color = glass.accentSky.copy(alpha = (1f - wave2) * 0.30f),
+                radius = baseRadius + (size.minDimension * 0.26f) * wave2,
+                center = center,
+                style = Stroke(width = 2.5.dp.toPx())
+              )
+            }
+
+            // Celebratory radial micro dots (like UPI verify burst)
+            if (result.deletedCount > 0 && particleBurst.value > 0f) {
+              val pAlpha = (1f - particleBurst.value * 0.85f).coerceIn(0f, 1f)
+              val dotColors = listOf(glass.accentMint, glass.accentSky, glass.accentBlue, glass.accentLavender, glass.warningAmber)
+              for (idx in 0 until 10) {
+                val angleRad = ((idx * 36.0) + haloSpin * 0.25) * PI / 180.0
+                val dist = baseRadius * (1.28f + 0.55f * particleBurst.value)
+                val dotPos = Offset(
+                  x = center.x + (cos(angleRad) * dist).toFloat(),
+                  y = center.y + (sin(angleRad) * dist).toFloat()
+                )
+                drawCircle(
+                  color = dotColors[idx % dotColors.size].copy(alpha = pAlpha),
+                  radius = (3.5f - particleBurst.value * 1.5f).dp.toPx().coerceAtLeast(1.5f),
+                  center = dotPos
+                )
+              }
+            }
+
+            // Main Emerald Gradient Verification Circle
+            val circleRadius = baseRadius * badgeScale.value
+            drawCircle(
+              brush = Brush.linearGradient(
+                listOf(
+                  glass.accentMint,
+                  Color(0xFF1DB954)
+                )
+              ),
+              radius = circleRadius,
+              center = center
+            )
+
+            // Subtle white inner sheen ring
+            drawCircle(
+              color = Color.White.copy(alpha = 0.26f),
+              radius = circleRadius * 0.88f,
+              center = center,
+              style = Stroke(width = 1.5.dp.toPx())
+            )
+
+            // Smoothly Animated Checkmark Path
+            if (checkDrawProgress.value > 0f && badgeScale.value > 0.5f) {
+              val fullCheckPath = Path().apply {
+                moveTo(center.x - circleRadius * 0.36f, center.y + circleRadius * 0.02f)
+                lineTo(center.x - circleRadius * 0.09f, center.y + circleRadius * 0.30f)
+                lineTo(center.x + circleRadius * 0.40f, center.y - circleRadius * 0.24f)
+              }
+              val partialPath = Path()
+              val pm = PathMeasure()
+              pm.setPath(fullCheckPath, false)
+              pm.getSegment(0f, pm.length * checkDrawProgress.value, partialPath, true)
+              drawPath(
+                path = partialPath,
+                color = Color.White,
+                style = Stroke(
+                  width = 5.dp.toPx(),
+                  cap = StrokeCap.Round,
+                  join = StrokeJoin.Round
+                )
+              )
+            }
           }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(
-          text = if (result.deletedCount > 0) {
-            "${FormatUtils.formatBytes(result.reclaimedSelectedBytes)} freed"
-          } else {
-            "Nothing removed"
-          },
-          style = MaterialTheme.typography.headlineMedium,
-          color = glass.textPrimary,
-          textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-          text = if (result.deletedCount > 0) {
-            "Your device can breathe again."
-          } else {
-            "Selected items were kept safe or skipped."
-          },
-          style = MaterialTheme.typography.bodyMedium,
-          color = glass.textSecondary,
-          textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(glass.surfaceSoft)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-          horizontalArrangement = Arrangement.SpaceEvenly
+        Spacer(modifier = Modifier.height(6.dp))
+
+        AnimatedVisibility(
+          visible = showDetails,
+          enter = fadeIn(tween(450)) + slideInVertically(tween(500)) { it / 3 }
         ) {
-          MiniResultStat("Cleaned", "${result.deletedCount}")
-          MiniResultStat("Free Now", FormatUtils.formatStorageBytes(result.storageFreeAfterBytes))
-          if (result.skippedCount > 0 || result.failedCount > 0) {
-            MiniResultStat("Kept", "${result.skippedCount + result.failedCount}")
+          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+              modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(glass.accentMint.copy(alpha = 0.14f))
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Verified,
+                contentDescription = null,
+                tint = glass.accentMint,
+                modifier = Modifier.size(15.dp)
+              )
+              Text(
+                text = if (result.deletedCount > 0) "CLEANUP VERIFIED" else "NO FILES DELETED",
+                style = MaterialTheme.typography.labelSmall,
+                color = glass.accentMint,
+                fontWeight = FontWeight.Bold
+              )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+              text = if (result.deletedCount > 0) {
+                "${FormatUtils.formatBytes(displayedBytes)} freed"
+              } else {
+                "Nothing removed"
+              },
+              style = MaterialTheme.typography.headlineMedium,
+              color = glass.textPrimary,
+              textAlign = TextAlign.Center,
+              fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+              text = if (result.deletedCount > 0) {
+                "Safely verified and removed from your storage."
+              } else {
+                "Selected items were kept safe or skipped."
+              },
+              style = MaterialTheme.typography.bodyMedium,
+              color = glass.textSecondary,
+              textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(glass.surfaceSoft)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+              horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+              MiniResultStat("Cleaned", "${result.deletedCount}")
+              MiniResultStat("Free Now", FormatUtils.formatStorageBytes(result.storageFreeAfterBytes))
+              if (result.skippedCount > 0 || result.failedCount > 0) {
+                MiniResultStat("Kept", "${result.skippedCount + result.failedCount}")
+              }
+            }
           }
         }
       }
@@ -364,32 +545,43 @@ fun OriginalPreviewBottomSheet(
   val glass = LocalGlassTokens.current
   val context = LocalContext.current
   val thumbKind = remember(item.uniqueKey) {
-    com.nishant.cleanerpro.engine.FileThumbnailResolver.detectKind(item)
+    FileThumbnailResolver.detectKind(item)
   }
   val previewModel = remember(item.uniqueKey) {
     val f = File(item.fullPathOrUri)
     if (f.exists() && f.canRead()) f else item.contentUri
   }
-  val specialBitmap by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(
+  val specialBitmap by produceState<Bitmap?>(
     initialValue = null,
     key1 = item.uniqueKey,
     key2 = thumbKind
   ) {
     value = if (
-      thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.VIDEO ||
-      thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.PDF ||
-      thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.APK
+      thumbKind == ThumbnailKind.VIDEO ||
+      thumbKind == ThumbnailKind.PDF ||
+      thumbKind == ThumbnailKind.APK
     ) {
-      com.nishant.cleanerpro.engine.FileThumbnailResolver.loadSpecialThumbnail(context, item, 512)
+      FileThumbnailResolver.loadSpecialThumbnail(context, item, 512)
     } else {
       null
     }
   }
-  val textSnippet by androidx.compose.runtime.produceState<String?>(
+  val textSnippet by produceState<String?>(
     initialValue = null,
     key1 = item.uniqueKey
   ) {
-    value = com.nishant.cleanerpro.engine.FileThumbnailResolver.readTextPreviewSnippet(context, item)
+    value = FileThumbnailResolver.readTextPreviewSnippet(context, item)
+  }
+  val exifInfo by produceState<ExifMetadataInfo?>(
+    initialValue = null,
+    key1 = item.uniqueKey,
+    key2 = thumbKind
+  ) {
+    value = if (thumbKind == ThumbnailKind.IMAGE) {
+      StorageIntelligenceEngine(context).readExifMetadata(item)
+    } else {
+      null
+    }
   }
   var imageFailed by remember(item.uniqueKey) { mutableStateOf(false) }
 
@@ -401,10 +593,11 @@ fun OriginalPreviewBottomSheet(
     Column(
       modifier = Modifier
         .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
         .padding(horizontal = 20.dp, vertical = 8.dp)
     ) {
       when {
-        thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.IMAGE && previewModel != null && !imageFailed -> {
+        thumbKind == ThumbnailKind.IMAGE && previewModel != null && !imageFailed -> {
           AsyncImage(
             model = ImageRequest.Builder(context)
               .data(previewModel)
@@ -415,23 +608,22 @@ fun OriginalPreviewBottomSheet(
             onError = { imageFailed = true },
             modifier = Modifier
               .fillMaxWidth()
-              .heightIn(min = 180.dp, max = 300.dp)
+              .heightIn(min = 180.dp, max = 280.dp)
               .clip(RoundedCornerShape(24.dp))
               .background(glass.surfaceSoft)
           )
           Spacer(modifier = Modifier.height(14.dp))
         }
-        (thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.VIDEO ||
-          thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.PDF) &&
+        (thumbKind == ThumbnailKind.VIDEO || thumbKind == ThumbnailKind.PDF) &&
           specialBitmap != null && !specialBitmap!!.isRecycled -> {
           val previewBmp = remember(specialBitmap) { specialBitmap!!.asImageBitmap() }
-          androidx.compose.foundation.Image(
+          Image(
             bitmap = previewBmp,
             contentDescription = item.name,
             contentScale = ContentScale.Fit,
             modifier = Modifier
               .fillMaxWidth()
-              .heightIn(min = 180.dp, max = 280.dp)
+              .heightIn(min = 180.dp, max = 260.dp)
               .clip(RoundedCornerShape(24.dp))
               .background(glass.surfaceSoft)
           )
@@ -482,8 +674,8 @@ fun OriginalPreviewBottomSheet(
         Spacer(modifier = Modifier.height(12.dp))
       }
 
-      if (thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.IMAGE ||
-        (specialBitmap != null && thumbKind != com.nishant.cleanerpro.engine.ThumbnailKind.APK)
+      if (thumbKind == ThumbnailKind.IMAGE ||
+        (specialBitmap != null && thumbKind != ThumbnailKind.APK)
       ) {
         Text(
           text = item.name,
@@ -520,6 +712,39 @@ fun OriginalPreviewBottomSheet(
         maxLines = 2,
         overflow = TextOverflow.Ellipsis
       )
+
+      // EXIF Metadata Viewer for Photos
+      exifInfo?.let { exif ->
+        Spacer(modifier = Modifier.height(12.dp))
+        GlassCard(
+          contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            Icon(Icons.Outlined.CameraAlt, contentDescription = null, tint = glass.accentBlue, modifier = Modifier.size(16.dp))
+            Text(text = "EXIF Photo Details", style = MaterialTheme.typography.labelLarge, color = glass.textPrimary)
+          }
+          Spacer(modifier = Modifier.height(6.dp))
+          val metaParts = listOfNotNull(
+            if (exif.widthPx != null && exif.heightPx != null) "${exif.widthPx} × ${exif.heightPx}px" else null,
+            exif.cameraMakeModel,
+            exif.aperture,
+            exif.exposureTime,
+            exif.iso,
+            exif.focalLength,
+            exif.dateTaken?.let { "Taken: $it" },
+            if (exif.hasGpsTag) "GPS Location Tag Present" else null
+          )
+          Text(
+            text = metaParts.joinToString(" • "),
+            style = MaterialTheme.typography.bodySmall,
+            color = glass.textSecondary
+          )
+        }
+      }
 
       Spacer(modifier = Modifier.height(16.dp))
       Row(

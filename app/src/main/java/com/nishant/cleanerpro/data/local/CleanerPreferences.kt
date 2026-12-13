@@ -1,6 +1,7 @@
 package com.nishant.cleanerpro.data.local
 
 import android.content.Context
+import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -10,7 +11,12 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 private val Context.cleanerDataStore: DataStore<Preferences> by preferencesDataStore(name = "cleaner_prefs")
 
@@ -28,15 +34,26 @@ data class CleanerSettings(
   val isLocalAccountConfigured: Boolean = false,
   val themeMode: AppThemeMode = AppThemeMode.LIGHT,
   val hapticsEnabled: Boolean = true,
+  val soundEffectsEnabled: Boolean = true,
   val reduceMotion: Boolean = false,
   val remindersEnabled: Boolean = false,
   val reminderIntervalDays: Int = 3,
+  val batteryFriendlyScheduling: Boolean = true,
+  val weeklyReportEnabled: Boolean = true,
+  val largeFileAlertEnabled: Boolean = true,
+  val duplicateReminderEnabled: Boolean = true,
+  val downloadsMonitorEnabled: Boolean = true,
+  val clipboardReminderEnabled: Boolean = false,
+  val appLockEnabled: Boolean = false,
+  val hasAppLockPin: Boolean = false,
   val hasCompletedOnboarding: Boolean = false,
   val largeFileThresholdBytes: Long = 50L * 1024L * 1024L,
   val oldDownloadThresholdDays: Int = 30,
   val screenshotAgeDays: Int = 30,
   val includeEmptyDirs: Boolean = true,
-  val showSystemApps: Boolean = false
+  val showSystemApps: Boolean = false,
+  val dualPaneFiles: Boolean = false,
+  val fileGridMode: Boolean = false
 )
 
 class CleanerPreferences(private val context: Context) {
@@ -48,19 +65,32 @@ class CleanerPreferences(private val context: Context) {
     val LOCAL_ACCOUNT_CONFIGURED = booleanPreferencesKey("local_account_configured")
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+    val SOUND_EFFECTS_ENABLED = booleanPreferencesKey("sound_effects_enabled")
     val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
     val REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
     val REMINDER_INTERVAL_DAYS = intPreferencesKey("reminder_interval_days")
+    val BATTERY_FRIENDLY_SCHED = booleanPreferencesKey("battery_friendly_sched")
+    val WEEKLY_REPORT_ENABLED = booleanPreferencesKey("weekly_report_enabled")
+    val LARGE_FILE_ALERT_ENABLED = booleanPreferencesKey("large_file_alert_enabled")
+    val DUPLICATE_REMINDER_ENABLED = booleanPreferencesKey("duplicate_reminder_enabled")
+    val DOWNLOADS_MONITOR_ENABLED = booleanPreferencesKey("downloads_monitor_enabled")
+    val CLIPBOARD_REMINDER_ENABLED = booleanPreferencesKey("clipboard_reminder_enabled")
+    val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+    val APP_LOCK_PIN_HASH = stringPreferencesKey("app_lock_pin_hash")
+    val APP_LOCK_PIN_SALT = stringPreferencesKey("app_lock_pin_salt")
     val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     val LARGE_THRESHOLD_BYTES = longPreferencesKey("large_threshold_bytes")
     val OLD_DOWNLOAD_DAYS = intPreferencesKey("old_download_days")
     val SCREENSHOT_AGE_DAYS = intPreferencesKey("screenshot_age_days")
     val INCLUDE_EMPTY_DIRS = booleanPreferencesKey("include_empty_dirs")
     val SHOW_SYSTEM_APPS = booleanPreferencesKey("show_system_apps")
+    val DUAL_PANE_FILES = booleanPreferencesKey("dual_pane_files")
+    val FILE_GRID_MODE = booleanPreferencesKey("file_grid_mode")
   }
 
   val settingsFlow: Flow<CleanerSettings> = context.cleanerDataStore.data.map { prefs ->
     val modeName = prefs[Keys.THEME_MODE] ?: AppThemeMode.LIGHT.name
+    val pinHash = prefs[Keys.APP_LOCK_PIN_HASH].orEmpty()
     CleanerSettings(
       profileName = prefs[Keys.PROFILE_NAME]?.trim().orEmpty(),
       deviceLabel = prefs[Keys.DEVICE_LABEL]?.takeIf { it.isNotBlank() } ?: "My Phone",
@@ -69,15 +99,26 @@ class CleanerPreferences(private val context: Context) {
       isLocalAccountConfigured = prefs[Keys.LOCAL_ACCOUNT_CONFIGURED] ?: false,
       themeMode = runCatching { AppThemeMode.valueOf(modeName) }.getOrDefault(AppThemeMode.LIGHT),
       hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+      soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS_ENABLED] ?: true,
       reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false,
       remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: false,
       reminderIntervalDays = prefs[Keys.REMINDER_INTERVAL_DAYS] ?: 3,
+      batteryFriendlyScheduling = prefs[Keys.BATTERY_FRIENDLY_SCHED] ?: true,
+      weeklyReportEnabled = prefs[Keys.WEEKLY_REPORT_ENABLED] ?: true,
+      largeFileAlertEnabled = prefs[Keys.LARGE_FILE_ALERT_ENABLED] ?: true,
+      duplicateReminderEnabled = prefs[Keys.DUPLICATE_REMINDER_ENABLED] ?: true,
+      downloadsMonitorEnabled = prefs[Keys.DOWNLOADS_MONITOR_ENABLED] ?: true,
+      clipboardReminderEnabled = prefs[Keys.CLIPBOARD_REMINDER_ENABLED] ?: false,
+      appLockEnabled = (prefs[Keys.APP_LOCK_ENABLED] ?: false) && pinHash.isNotEmpty(),
+      hasAppLockPin = pinHash.isNotEmpty(),
       hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
       largeFileThresholdBytes = prefs[Keys.LARGE_THRESHOLD_BYTES] ?: (50L * 1024L * 1024L),
       oldDownloadThresholdDays = prefs[Keys.OLD_DOWNLOAD_DAYS] ?: 30,
       screenshotAgeDays = prefs[Keys.SCREENSHOT_AGE_DAYS] ?: 30,
       includeEmptyDirs = prefs[Keys.INCLUDE_EMPTY_DIRS] ?: true,
-      showSystemApps = prefs[Keys.SHOW_SYSTEM_APPS] ?: false
+      showSystemApps = prefs[Keys.SHOW_SYSTEM_APPS] ?: false,
+      dualPaneFiles = prefs[Keys.DUAL_PANE_FILES] ?: false,
+      fileGridMode = prefs[Keys.FILE_GRID_MODE] ?: false
     )
   }
 
@@ -122,6 +163,10 @@ class CleanerPreferences(private val context: Context) {
     context.cleanerDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
   }
 
+  suspend fun setSoundEffectsEnabled(enabled: Boolean) {
+    context.cleanerDataStore.edit { it[Keys.SOUND_EFFECTS_ENABLED] = enabled }
+  }
+
   suspend fun setReduceMotion(reduce: Boolean) {
     context.cleanerDataStore.edit { it[Keys.REDUCE_MOTION] = reduce }
   }
@@ -132,6 +177,70 @@ class CleanerPreferences(private val context: Context) {
 
   suspend fun setReminderIntervalDays(days: Int) {
     context.cleanerDataStore.edit { it[Keys.REMINDER_INTERVAL_DAYS] = days }
+  }
+
+  suspend fun setBatteryFriendlyScheduling(enabled: Boolean) {
+    context.cleanerDataStore.edit { it[Keys.BATTERY_FRIENDLY_SCHED] = enabled }
+  }
+
+  suspend fun setWeeklyReportEnabled(enabled: Boolean) {
+    context.cleanerDataStore.edit { it[Keys.WEEKLY_REPORT_ENABLED] = enabled }
+  }
+
+  suspend fun setLargeFileAlertEnabled(enabled: Boolean) {
+    context.cleanerDataStore.edit { it[Keys.LARGE_FILE_ALERT_ENABLED] = enabled }
+  }
+
+  suspend fun setDuplicateReminderEnabled(enabled: Boolean) {
+    context.cleanerDataStore.edit { it[Keys.DUPLICATE_REMINDER_ENABLED] = enabled }
+  }
+
+  suspend fun setDownloadsMonitorEnabled(enabled: Boolean) {
+    context.cleanerDataStore.edit { it[Keys.DOWNLOADS_MONITOR_ENABLED] = enabled }
+  }
+
+  suspend fun setClipboardReminderEnabled(enabled: Boolean) {
+    context.cleanerDataStore.edit { it[Keys.CLIPBOARD_REMINDER_ENABLED] = enabled }
+  }
+
+  suspend fun setAppLockPin(pin: String) {
+    val cleanPin = pin.trim()
+    if (cleanPin.length < 4) return
+    val salt = ByteArray(16).apply { SecureRandom().nextBytes(this) }
+    val derived = derivePinHash(cleanPin, salt)
+    context.cleanerDataStore.edit { prefs ->
+      prefs[Keys.APP_LOCK_PIN_SALT] = Base64.encodeToString(salt, Base64.NO_WRAP)
+      prefs[Keys.APP_LOCK_PIN_HASH] = Base64.encodeToString(derived, Base64.NO_WRAP)
+      prefs[Keys.APP_LOCK_ENABLED] = true
+    }
+  }
+
+  suspend fun verifyAppLockPin(pin: String): Boolean {
+    val prefs = context.cleanerDataStore.data.first()
+    val savedHashStr = prefs[Keys.APP_LOCK_PIN_HASH] ?: return false
+    val savedSaltStr = prefs[Keys.APP_LOCK_PIN_SALT] ?: return false
+    val salt = runCatching { Base64.decode(savedSaltStr, Base64.NO_WRAP) }.getOrNull() ?: return false
+    val expected = runCatching { Base64.decode(savedHashStr, Base64.NO_WRAP) }.getOrNull() ?: return false
+    val actual = derivePinHash(pin.trim(), salt)
+    return MessageDigest.isEqual(expected, actual)
+  }
+
+  suspend fun setAppLockEnabled(enabled: Boolean) {
+    context.cleanerDataStore.edit { prefs ->
+      if (!enabled) {
+        prefs[Keys.APP_LOCK_ENABLED] = false
+      } else if (!prefs[Keys.APP_LOCK_PIN_HASH].isNullOrEmpty()) {
+        prefs[Keys.APP_LOCK_ENABLED] = true
+      }
+    }
+  }
+
+  suspend fun clearAppLock() {
+    context.cleanerDataStore.edit { prefs ->
+      prefs[Keys.APP_LOCK_ENABLED] = false
+      prefs.remove(Keys.APP_LOCK_PIN_HASH)
+      prefs.remove(Keys.APP_LOCK_PIN_SALT)
+    }
   }
 
   suspend fun setOnboardingCompleted(completed: Boolean) {
@@ -156,5 +265,19 @@ class CleanerPreferences(private val context: Context) {
 
   suspend fun setShowSystemApps(show: Boolean) {
     context.cleanerDataStore.edit { it[Keys.SHOW_SYSTEM_APPS] = show }
+  }
+
+  suspend fun setDualPaneFiles(enabled: Boolean) {
+    context.cleanerDataStore.edit { it[Keys.DUAL_PANE_FILES] = enabled }
+  }
+
+  suspend fun setFileGridMode(enabled: Boolean) {
+    context.cleanerDataStore.edit { it[Keys.FILE_GRID_MODE] = enabled }
+  }
+
+  private fun derivePinHash(pin: String, salt: ByteArray): ByteArray {
+    val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+    val spec = PBEKeySpec(pin.toCharArray(), salt, 12_000, 256)
+    return factory.generateSecret(spec).encoded
   }
 }

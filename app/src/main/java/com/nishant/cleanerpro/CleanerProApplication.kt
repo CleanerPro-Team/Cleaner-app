@@ -8,8 +8,12 @@ import com.nishant.cleanerpro.engine.ApkInspector
 import com.nishant.cleanerpro.engine.AppAnalyzerEngine
 import com.nishant.cleanerpro.engine.CleanerAiAssistant
 import com.nishant.cleanerpro.engine.CleanupExecutor
+import com.nishant.cleanerpro.engine.DeviceIntelligenceEngine
 import com.nishant.cleanerpro.engine.DuplicateAnalyzer
+import com.nishant.cleanerpro.engine.FileManagerEngine
 import com.nishant.cleanerpro.engine.PermissionChecker
+import com.nishant.cleanerpro.engine.PrivacyVaultEngine
+import com.nishant.cleanerpro.engine.StorageIntelligenceEngine
 import com.nishant.cleanerpro.engine.StorageScannerEngine
 import com.nishant.cleanerpro.engine.StorageVolumeInspector
 
@@ -21,13 +25,23 @@ class AppContainer(application: Application) {
     scanDao = database.scanDao(),
     cleanupHistoryDao = database.cleanupHistoryDao(),
     safTreeDao = database.safTreeDao(),
-    preferences = preferences
+    preferences = preferences,
+    storageSnapshotDao = database.storageSnapshotDao(),
+    recycleBinDao = database.recycleBinDao(),
+    vaultDao = database.vaultDao(),
+    favoriteFolderDao = database.favoriteFolderDao(),
+    batteryTelemetryDao = database.batteryTelemetryDao(),
+    automationAlertDao = database.automationAlertDao()
   )
 
   val volumeInspector = StorageVolumeInspector(application)
   val permissionChecker = PermissionChecker(application)
   val scannerEngine = StorageScannerEngine(application)
   val duplicateAnalyzer = DuplicateAnalyzer(application)
+  val storageIntelligence = StorageIntelligenceEngine(application)
+  val deviceIntelligence = DeviceIntelligenceEngine(application, permissionChecker)
+  val fileManager = FileManagerEngine(application, repository)
+  val privacyVault = PrivacyVaultEngine(application, repository)
   val apkInspector = ApkInspector(application)
   val appAnalyzerEngine = AppAnalyzerEngine(application, permissionChecker)
   val cleanupExecutor = CleanupExecutor(application, volumeInspector, repository)

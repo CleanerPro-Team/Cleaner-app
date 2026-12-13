@@ -9,7 +9,13 @@ class CleanerRepository(
   private val scanDao: ScanDao,
   private val cleanupHistoryDao: CleanupHistoryDao,
   private val safTreeDao: SafTreeDao,
-  private val preferences: CleanerPreferences
+  private val preferences: CleanerPreferences,
+  private val storageSnapshotDao: StorageSnapshotDao? = null,
+  private val recycleBinDao: RecycleBinDao? = null,
+  private val vaultDao: VaultDao? = null,
+  private val favoriteFolderDao: FavoriteFolderDao? = null,
+  private val batteryTelemetryDao: BatteryTelemetryDao? = null,
+  private val automationAlertDao: AutomationAlertDao? = null
 ) {
   val latestSession: Flow<ScanSessionEntity?> = scanDao.observeLatestSession()
 
@@ -23,12 +29,34 @@ class CleanerRepository(
 
   val settings: Flow<CleanerSettings> = preferences.settingsFlow
 
+  val storageSnapshots: Flow<List<StorageSnapshotEntity>>? =
+    storageSnapshotDao?.observeSnapshots()
+
+  val recycleBinItems: Flow<List<RecycleBinEntity>>? =
+    recycleBinDao?.observeTrash()
+
+  val vaultItems: Flow<List<VaultItemEntity>>? =
+    vaultDao?.observeVaultItems()
+
+  val favoriteFolders: Flow<List<FavoriteFolderEntity>>? =
+    favoriteFolderDao?.observeFavorites()
+
+  val batteryHistory: Flow<List<BatteryTelemetryEntity>>? =
+    batteryTelemetryDao?.observeBatteryHistory()
+
+  val automationAlerts: Flow<List<AutomationAlertEntity>>? =
+    automationAlertDao?.observeAlerts()
+
   suspend fun saveScanSnapshot(
     session: ScanSessionEntity,
     items: List<IndexedFileItem>
   ): Long {
     val placeholderEntities = items.map { it.toEntity(sessionId = 0L) }
     return scanDao.replaceScanSnapshot(session, placeholderEntities)
+  }
+
+  suspend fun recordStorageSnapshot(snapshot: StorageSnapshotEntity) {
+    storageSnapshotDao?.insertSnapshot(snapshot)
   }
 
   suspend fun removeDeletedKeys(keys: List<String>) {
@@ -46,6 +74,9 @@ class CleanerRepository(
     scanDao.clearIndexedFiles()
     scanDao.clearScanSessions()
     cleanupHistoryDao.clearHistory()
+    storageSnapshotDao?.clearSnapshots()
+    batteryTelemetryDao?.clearBatteryHistory()
+    automationAlertDao?.clearAlerts()
   }
 
   suspend fun addSafTree(treeUri: String, displayName: String) {
@@ -65,6 +96,55 @@ class CleanerRepository(
   suspend fun getSafTreesSnapshot(): List<SafTreeGrant> =
     safTreeDao.getSafTreesSnapshot().map { it.toDomain() }
 
+  suspend fun insertRecycleBinEntry(entry: RecycleBinEntity): Long =
+    recycleBinDao?.insertTrash(entry) ?: 0L
+
+  suspend fun deleteRecycleBinById(id: Long) {
+    recycleBinDao?.deleteTrashById(id)
+  }
+
+  suspend fun getRecycleBinSnapshot(): List<RecycleBinEntity> =
+    recycleBinDao?.getTrashSnapshot().orEmpty()
+
+  suspend fun purgeExpiredRecycleBin(nowMillis: Long = System.currentTimeMillis()) {
+    recycleBinDao?.deleteExpiredTrash(nowMillis)
+  }
+
+  suspend fun insertVaultItem(item: VaultItemEntity): Long =
+    vaultDao?.insertVaultItem(item) ?: 0L
+
+  suspend fun deleteVaultItemById(id: Long) {
+    vaultDao?.deleteVaultItemById(id)
+  }
+
+  suspend fun toggleFavoriteFolder(pathOrUri: String, displayName: String, isSafTree: Boolean, currentlyFavorite: Boolean) {
+    val dao = favoriteFolderDao ?: return
+    if (currentlyFavorite) {
+      dao.deleteFavorite(pathOrUri)
+    } else {
+      dao.upsertFavorite(
+        FavoriteFolderEntity(
+          pathOrUri = pathOrUri,
+          displayName = displayName,
+          isSafTree = isSafTree,
+          addedAtMillis = System.currentTimeMillis()
+        )
+      )
+    }
+  }
+
+  suspend fun recordBatteryTelemetry(entry: BatteryTelemetryEntity) {
+    batteryTelemetryDao?.insertTelemetry(entry)
+  }
+
+  suspend fun insertAutomationAlert(alert: AutomationAlertEntity) {
+    automationAlertDao?.insertAlert(alert)
+  }
+
+  suspend fun markAutomationAlertsRead() {
+    automationAlertDao?.markAllRead()
+  }
+
   suspend fun saveLocalAccount(
     name: String,
     deviceLabel: String,
@@ -76,13 +156,26 @@ class CleanerRepository(
   suspend fun setProfileName(name: String) = preferences.setProfileName(name)
   suspend fun setThemeMode(mode: AppThemeMode) = preferences.setThemeMode(mode)
   suspend fun setHapticsEnabled(enabled: Boolean) = preferences.setHapticsEnabled(enabled)
+  suspend fun setSoundEffectsEnabled(enabled: Boolean) = preferences.setSoundEffectsEnabled(enabled)
   suspend fun setReduceMotion(reduce: Boolean) = preferences.setReduceMotion(reduce)
   suspend fun setRemindersEnabled(enabled: Boolean) = preferences.setRemindersEnabled(enabled)
   suspend fun setReminderIntervalDays(days: Int) = preferences.setReminderIntervalDays(days)
+  suspend fun setBatteryFriendlyScheduling(enabled: Boolean) = preferences.setBatteryFriendlyScheduling(enabled)
+  suspend fun setWeeklyReportEnabled(enabled: Boolean) = preferences.setWeeklyReportEnabled(enabled)
+  suspend fun setLargeFileAlertEnabled(enabled: Boolean) = preferences.setLargeFileAlertEnabled(enabled)
+  suspend fun setDuplicateReminderEnabled(enabled: Boolean) = preferences.setDuplicateReminderEnabled(enabled)
+  suspend fun setDownloadsMonitorEnabled(enabled: Boolean) = preferences.setDownloadsMonitorEnabled(enabled)
+  suspend fun setClipboardReminderEnabled(enabled: Boolean) = preferences.setClipboardReminderEnabled(enabled)
+  suspend fun setAppLockPin(pin: String) = preferences.setAppLockPin(pin)
+  suspend fun verifyAppLockPin(pin: String): Boolean = preferences.verifyAppLockPin(pin)
+  suspend fun setAppLockEnabled(enabled: Boolean) = preferences.setAppLockEnabled(enabled)
+  suspend fun clearAppLock() = preferences.clearAppLock()
   suspend fun setOnboardingCompleted(completed: Boolean) = preferences.setOnboardingCompleted(completed)
   suspend fun setLargeFileThresholdBytes(bytes: Long) = preferences.setLargeFileThresholdBytes(bytes)
   suspend fun setOldDownloadThresholdDays(days: Int) = preferences.setOldDownloadThresholdDays(days)
   suspend fun setScreenshotAgeDays(days: Int) = preferences.setScreenshotAgeDays(days)
   suspend fun setIncludeEmptyDirs(include: Boolean) = preferences.setIncludeEmptyDirs(include)
   suspend fun setShowSystemApps(show: Boolean) = preferences.setShowSystemApps(show)
+  suspend fun setDualPaneFiles(enabled: Boolean) = preferences.setDualPaneFiles(enabled)
+  suspend fun setFileGridMode(enabled: Boolean) = preferences.setFileGridMode(enabled)
 }

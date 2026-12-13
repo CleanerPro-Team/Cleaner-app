@@ -294,6 +294,8 @@ private fun AppRowCard(
     }
   }
 
+  var showPermissions by remember { mutableStateOf(false) }
+
   GlassCard(
     onClick = onOpenDetails,
     hapticsEnabled = haptics,
@@ -331,8 +333,11 @@ private fun AppRowCard(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
+        val lastUsedLabel = app.lastTimeUsedMillis?.takeIf { it > 0L }?.let {
+          " • Used ${FormatUtils.formatShortDate(it)}"
+        }.orEmpty()
         Text(
-          text = "Version ${app.versionName ?: app.versionCode.toString()}",
+          text = "v${app.versionName ?: app.versionCode}$lastUsedLabel",
           style = MaterialTheme.typography.bodySmall,
           color = glass.textSecondary,
           maxLines = 1,
@@ -353,9 +358,26 @@ private fun AppRowCard(
             color = glass.textTertiary
           )
         }
+        if (app.sensitivePermissions.isNotEmpty()) {
+          Spacer(modifier = Modifier.height(3.dp))
+          Text(
+            text = "${app.sensitivePermissions.size} sensitive permissions (${app.requestedPermissions.size} total) • Tap info",
+            style = MaterialTheme.typography.labelSmall,
+            color = glass.warningAmber
+          )
+        }
       }
 
       Row {
+        if (app.sensitivePermissions.isNotEmpty()) {
+          IconButton(onClick = { showPermissions = !showPermissions }) {
+            Icon(
+              imageVector = Icons.Outlined.Info,
+              contentDescription = "Inspect permissions",
+              tint = if (showPermissions) glass.accentBlue else glass.textSecondary
+            )
+          }
+        }
         IconButton(onClick = onOpenDetails) {
           Icon(
             imageVector = Icons.Outlined.Settings,
@@ -373,6 +395,15 @@ private fun AppRowCard(
           }
         }
       }
+    }
+
+    if (showPermissions && app.sensitivePermissions.isNotEmpty()) {
+      Spacer(modifier = Modifier.height(8.dp))
+      Text(
+        text = "Sensitive permissions: ${app.sensitivePermissions.joinToString(", ")}",
+        style = MaterialTheme.typography.bodySmall,
+        color = glass.textSecondary
+      )
     }
   }
 }

@@ -5,6 +5,8 @@ enum class FileCategory(val label: String) {
   BLANK_CORRUPTED("Blank & Broken"),
   EMPTY_DIRS("Empty Folders"),
   SCREENSHOTS("Old Screenshots"),
+  SCREEN_RECORDINGS("Screen Recordings"),
+  WHATSAPP_MEDIA("WhatsApp Media"),
   OLD_DOWNLOADS("Old Downloads"),
   APK_INSTALLERS("APK Installers"),
   IMAGES("Photos"),
@@ -68,6 +70,42 @@ data class DuplicateGroup(
     get() = if (items.size > 1) fileSizeBytes * (items.size - 1) else 0L
 }
 
+data class SimilarPhotoGroup(
+  val groupId: String,
+  val items: List<IndexedFileItem>,
+  val maxHammingDistance: Int
+) {
+  val potentialSavingsBytes: Long
+    get() = items.drop(1).sumOf { it.sizeBytes }
+}
+
+data class BlurryPhotoCandidate(
+  val item: IndexedFileItem,
+  val sharpnessScore: Double,
+  val summary: String
+)
+
+data class TreemapSegment(
+  val id: String,
+  val label: String,
+  val bytes: Long,
+  val fraction: Float,
+  val itemCount: Int,
+  val categoryFilterKey: String
+)
+
+data class ExifMetadataInfo(
+  val widthPx: Int?,
+  val heightPx: Int?,
+  val cameraMakeModel: String?,
+  val dateTaken: String?,
+  val aperture: String?,
+  val exposureTime: String?,
+  val iso: String?,
+  val focalLength: String?,
+  val hasGpsTag: Boolean
+)
+
 data class ApkMetadata(
   val fileItem: IndexedFileItem,
   val packageName: String?,
@@ -78,7 +116,11 @@ data class ApkMetadata(
   val targetSdk: Int?,
   val isAlreadyInstalled: Boolean,
   val installedVersionCode: Long?,
-  val statusSummary: String
+  val statusSummary: String,
+  val requestedPermissions: List<String> = emptyList(),
+  val sensitivePermissions: List<String> = emptyList(),
+  val securityWarning: String? = null,
+  val signingSha256: String? = null
 )
 
 data class InstalledAppInfo(
@@ -94,7 +136,10 @@ data class InstalledAppInfo(
   val cacheBytes: Long?,
   val externalCacheBytes: Long?,
   val statsAvailable: Boolean,
-  val statsUnavailableReason: String?
+  val statsUnavailableReason: String?,
+  val lastTimeUsedMillis: Long? = null,
+  val requestedPermissions: List<String> = emptyList(),
+  val sensitivePermissions: List<String> = emptyList()
 ) {
   val totalMeasuredBytes: Long?
     get() = if (statsAvailable) {
@@ -116,13 +161,15 @@ data class PermissionSnapshot(
   val isAllFilesAccessGranted: Boolean,
   val isLegacyStorageRequired: Boolean,
   val isLegacyStorageGranted: Boolean,
+  val isMediaReadGranted: Boolean = false,
   val isUsageAccessGranted: Boolean,
   val isNotificationPermissionRequired: Boolean,
   val isNotificationPermissionGranted: Boolean,
-  val grantedSafTrees: List<SafTreeGrant>
+  val grantedSafTrees: List<SafTreeGrant>,
+  val accessibleLocations: List<String> = emptyList()
 ) {
   val hasAnyBroadOrFolderAccess: Boolean
-    get() = isAllFilesAccessGranted || isLegacyStorageGranted || grantedSafTrees.isNotEmpty()
+    get() = isAllFilesAccessGranted || isLegacyStorageGranted || isMediaReadGranted || grantedSafTrees.isNotEmpty()
 }
 
 data class ScanProgress(
@@ -163,3 +210,42 @@ data class CleanupExecutionResult(
   val measuredStorageDeltaBytes: Long
     get() = (storageFreeAfterBytes - storageFreeBeforeBytes).coerceAtLeast(0L)
 }
+
+data class DeviceIntelligenceSnapshot(
+  val ramTotalBytes: Long,
+  val ramAvailBytes: Long,
+  val isLowMemory: Boolean,
+  val cpuCores: Int,
+  val cpuHardware: String,
+  val cpuAbis: String,
+  val cpuMaxFreqMhz: Int?,
+  val cpuCurFreqMhz: Int?,
+  val batteryLevelPct: Int,
+  val batteryTempCelsius: Float,
+  val batteryVoltageMv: Int,
+  val batteryStatusLabel: String,
+  val batteryPlugLabel: String,
+  val batteryHealthLabel: String,
+  val batteryTechnology: String,
+  val screenOnTimeTodayMillis: Long?,
+  val screenOnStatsReason: String?,
+  val deviceModel: String,
+  val androidVersionLabel: String,
+  val securityPatch: String,
+  val storageHealthLabel: String,
+  val storageFreePercent: Int
+)
+
+data class FileBrowserEntry(
+  val key: String,
+  val name: String,
+  val fullPathOrUri: String,
+  val contentUri: String?,
+  val isDirectory: Boolean,
+  val sizeBytes: Long,
+  val modifiedAtMillis: Long,
+  val mimeType: String?,
+  val childCount: Int?,
+  val isSafEntry: Boolean = false,
+  val isWritable: Boolean = true
+)

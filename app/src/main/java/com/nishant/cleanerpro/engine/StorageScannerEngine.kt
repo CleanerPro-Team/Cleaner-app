@@ -26,7 +26,8 @@ import kotlin.coroutines.coroutineContext
 data class StorageScanOutput(
   val items: List<IndexedFileItem>,
   val coverageSummary: String,
-  val wasCancelled: Boolean
+  val wasCancelled: Boolean,
+  val restrictedDirsSkipped: Int = 0
 )
 
 class StorageScannerEngine(
@@ -43,6 +44,7 @@ class StorageScannerEngine(
     val seenKeys = HashSet<String>(4096)
     var totalBytes = 0L
     var clutterBytes = 0L
+    var restrictedDirsSkipped = 0
     val coverageParts = mutableListOf<String>()
 
     fun recordItem(item: IndexedFileItem, dedupeKey: String) {
@@ -58,24 +60,24 @@ class StorageScannerEngine(
     }
 
     try {
-      // Phase 1: Shared-storage deep filesystem first when granted (fastest & sees hidden .thumbnails/.cache/Android/media)
+      // Phase 1: Shared-storage deep filesystem first when All Files or Legacy Storage is granted.
+      // Respects Android 11-16 protected Android/data and Android/obb without bypassing OS boundaries.
       if (permissions.isAllFilesAccessGranted || permissions.isLegacyStorageGranted) {
         val roots = discoverReadableRoots(volumes)
         onProgress(
           ScanProgress(
             isScanning = true,
             progressPercent = 10,
-            phase = "Deep scanning device folders…",
-            currentLocation = "Shared storage & hidden caches",
+            phase = "Deep scanning internal & SD storage…",
+            currentLocation = "Shared storage & caches",
             scannedCount = indexed.size,
             indexedBytes = totalBytes,
             clutterBytesFound = clutterBytes
           )
         )
-        var fsCount = 0
         for (root in roots) {
           coroutineContext.ensureActive()
-          fsCount += scanDirectoryIterative(
+          val res = scanDirectoryIterative(
             rootDir = root,
             settings = settings,
             seenKeys = seenKeys
@@ -85,8 +87,8 @@ class StorageScannerEngine(
               onProgress(
                 ScanProgress(
                   isScanning = true,
-                  progressPercent = (12 + (indexed.size / 120).coerceAtMost(38)),
-                  phase = "Deep scanning device folders…",
+                  progressPercent = (12 + (indexed.size / 120).coerceAtMost(36)),
+                  phase = "Deep scanning internal & SD storage…",
                   currentLocation = item.parentPath.substringAfterLast('/', item.parentPath),
                   scannedCount = indexed.size,
                   indexedBytes = totalBytes,
@@ -95,43 +97,50 @@ class StorageScannerEngine(
               )
             }
           }
+          restrictedDirsSkipped += res.second
         }
         coverageParts.add("Shared storage (${roots.size} volume(s))")
       }
 
-      // Phase 2: Paginated MediaStore scan (captures remaining media entries & provides ContentUris)
+      // Phase 2: Explicit MediaStore collections (Images, Video, Audio, Downloads, Files)
       onProgress(
         ScanProgress(
           isScanning = true,
-          progressPercent = 52,
-          phase = "Checking photos, videos & downloads…",
-          currentLocation = "Device media library",
+          progressPercent = 50,
+          phase = "Indexing photos, videos, audio & downloads…",
+          currentLocation = "MediaStore",
           scannedCount = indexed.size,
           indexedBytes = totalBytes,
           clutterBytesFound = clutterBytes
         )
       )
-      val mediaCount = scanMediaStorePaginated(settings, seenKeys) { item, dedupeKey ->
-        recordItem(item, dedupeKey)
-        if (indexed.size % 80 == 0) {
-          onProgress(
-            ScanProgress(
-              isScanning = true,
-              progressPercent = (54 + (indexed.size / 200).coerceAtMost(22)),
-              phase = "Checking photos, videos & downloads…",
-              currentLocation = item.parentPath.substringAfterLast('/', item.parentPath),
-              scannedCount = indexed.size,
-              indexedBytes = totalBytes,
-              clutterBytesFound = clutterBytes
+
+      val mediaCollections = buildMediaCollections()
+      var mediaCount = 0
+      for ((label, collectionUri) in mediaCollections) {
+        coroutineContext.ensureActive()
+        mediaCount += scanMediaCollectionPaginated(collectionUri, settings, seenKeys) { item, dedupeKey ->
+          recordItem(item, dedupeKey)
+          if (indexed.size % 80 == 0) {
+            onProgress(
+              ScanProgress(
+                isScanning = true,
+                progressPercent = (52 + (indexed.size / 200).coerceAtMost(24)),
+                phase = "Checking $label…",
+                currentLocation = item.parentPath.substringAfterLast('/', item.parentPath),
+                scannedCount = indexed.size,
+                indexedBytes = totalBytes,
+                clutterBytesFound = clutterBytes
+              )
             )
-          )
+          }
         }
       }
       if (mediaCount > 0) {
-        coverageParts.add("Device media")
+        coverageParts.add("MediaStore ($mediaCount entries)")
       }
 
-      // Phase 3: Persisted SAF Document Trees
+      // Phase 3: Persisted SAF Document Trees (e.g., SD card or user-picked folders)
       if (permissions.grantedSafTrees.isNotEmpty()) {
         for (grant in permissions.grantedSafTrees) {
           coroutineContext.ensureActive()
@@ -168,15 +177,18 @@ class StorageScannerEngine(
             }
           }
         }
-        coverageParts.add("${permissions.grantedSafTrees.size} selected folder(s)")
+        coverageParts.add("${permissions.grantedSafTrees.size} SAF folder(s)")
       }
 
+      if (restrictedDirsSkipped > 0) {
+        coverageParts.add("$restrictedDirsSkipped protected OS dir(s) skipped")
+      }
       if (!permissions.isAllFilesAccessGranted && !permissions.isLegacyStorageGranted) {
-        coverageParts.add("Grant All Files Access for deepest cache & hidden folder scan")
+        coverageParts.add("Enable Deep Storage Access in Settings for full non-media & hidden cache scan")
       }
 
       val coverageSummary = if (coverageParts.isEmpty()) {
-        "Limited scan — grant storage access in Settings for deep cleaning"
+        "Limited scan — grant Deep Storage Access or Media permissions"
       } else {
         coverageParts.joinToString(" • ")
       }
@@ -184,7 +196,8 @@ class StorageScannerEngine(
       StorageScanOutput(
         items = indexed,
         coverageSummary = coverageSummary,
-        wasCancelled = false
+        wasCancelled = false,
+        restrictedDirsSkipped = restrictedDirsSkipped
       )
     } catch (ce: kotlinx.coroutines.CancellationException) {
       throw ce
@@ -202,37 +215,51 @@ class StorageScannerEngine(
       StorageScanOutput(
         items = indexed,
         coverageSummary = coverageParts.joinToString(" • "),
-        wasCancelled = true
+        wasCancelled = true,
+        restrictedDirsSkipped = restrictedDirsSkipped
       )
     }
   }
 
-  private suspend fun scanMediaStorePaginated(
+  private fun buildMediaCollections(): List<Pair<String, Uri>> {
+    val list = mutableListOf<Pair<String, Uri>>()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      list.add("Images" to MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL))
+      list.add("Videos" to MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL))
+      list.add("Audio" to MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL))
+      list.add("Downloads" to MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL))
+      list.add("Files" to MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL))
+    } else {
+      list.add("Images" to MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+      list.add("Videos" to MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+      list.add("Audio" to MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+      list.add("Files" to MediaStore.Files.getContentUri("external"))
+    }
+    return list
+  }
+
+  private suspend fun scanMediaCollectionPaginated(
+    collection: Uri,
     settings: CleanerSettings,
     seenKeys: Set<String>,
     onItem: (IndexedFileItem, String) -> Unit
   ): Int {
     val resolver = context.contentResolver
-    val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
-    } else {
-      MediaStore.Files.getContentUri("external")
-    }
 
     @Suppress("DEPRECATION")
-    val dataColumn = MediaStore.Files.FileColumns.DATA
+    val dataColumn = MediaStore.MediaColumns.DATA
     val relativePathColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      MediaStore.Files.FileColumns.RELATIVE_PATH
+      MediaStore.MediaColumns.RELATIVE_PATH
     } else {
       null
     }
 
     val projection = buildList {
-      add(MediaStore.Files.FileColumns._ID)
-      add(MediaStore.Files.FileColumns.DISPLAY_NAME)
-      add(MediaStore.Files.FileColumns.SIZE)
-      add(MediaStore.Files.FileColumns.DATE_MODIFIED)
-      add(MediaStore.Files.FileColumns.MIME_TYPE)
+      add(MediaStore.MediaColumns._ID)
+      add(MediaStore.MediaColumns.DISPLAY_NAME)
+      add(MediaStore.MediaColumns.SIZE)
+      add(MediaStore.MediaColumns.DATE_MODIFIED)
+      add(MediaStore.MediaColumns.MIME_TYPE)
       add(dataColumn)
       if (relativePathColumn != null) add(relativePathColumn)
     }.toTypedArray()
@@ -250,7 +277,7 @@ class StorageScannerEngine(
             putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
             putStringArray(
               ContentResolver.QUERY_ARG_SORT_COLUMNS,
-              arrayOf(MediaStore.Files.FileColumns._ID)
+              arrayOf(MediaStore.MediaColumns._ID)
             )
             putInt(
               ContentResolver.QUERY_ARG_SORT_DIRECTION,
@@ -264,7 +291,7 @@ class StorageScannerEngine(
             projection,
             null,
             null,
-            "${MediaStore.Files.FileColumns._ID} ASC LIMIT $pageSize OFFSET $offset"
+            "${MediaStore.MediaColumns._ID} ASC LIMIT $pageSize OFFSET $offset"
           )
         }
       } catch (_: SecurityException) {
@@ -275,11 +302,11 @@ class StorageScannerEngine(
 
       var batchCount = 0
       cursor.use { c ->
-        val idIdx = c.getColumnIndex(MediaStore.Files.FileColumns._ID)
-        val nameIdx = c.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
-        val sizeIdx = c.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
-        val modIdx = c.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
-        val mimeIdx = c.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+        val idIdx = c.getColumnIndex(MediaStore.MediaColumns._ID)
+        val nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+        val sizeIdx = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
+        val modIdx = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+        val mimeIdx = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
         val dataIdx = c.getColumnIndex(dataColumn)
         val relIdx = relativePathColumn?.let { c.getColumnIndex(it) } ?: -1
 
@@ -507,23 +534,31 @@ class StorageScannerEngine(
     settings: CleanerSettings,
     seenKeys: Set<String>,
     onItem: (IndexedFileItem, String) -> Unit
-  ): Int {
-    if (!rootDir.exists() || !rootDir.canRead()) return 0
+  ): Pair<Int, Int> {
+    if (!rootDir.exists() || !rootDir.canRead()) return 0 to 1
     val queue = ArrayDeque<File>()
     queue.add(rootDir)
     var count = 0
+    var skippedRestricted = 0
 
     while (queue.isNotEmpty()) {
       coroutineContext.ensureActive()
       val dir = queue.removeFirst()
       val dirPathLower = dir.absolutePath.lowercase(Locale.ROOT)
-      if ((dirPathLower.endsWith("/android/data") || dirPathLower.endsWith("/android/obb")) && !dir.canRead()) {
+      // Strictly respect Android 11-16 protected Android/data and Android/obb directories
+      if (dirPathLower.endsWith("/android/data") || dirPathLower.endsWith("/android/obb")) {
+        skippedRestricted++
+        continue
+      }
+      if (!dir.canRead()) {
+        skippedRestricted++
         continue
       }
 
       val children = try {
         dir.listFiles()
       } catch (_: SecurityException) {
+        skippedRestricted++
         null
       } ?: continue
 
@@ -612,7 +647,7 @@ class StorageScannerEngine(
         }
       }
     }
-    return count
+    return count to skippedRestricted
   }
 
   private fun discoverReadableRoots(volumes: List<StorageVolumeInfo>): List<File> {

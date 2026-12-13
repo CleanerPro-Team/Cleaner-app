@@ -47,19 +47,22 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nishant.cleanerpro.domain.model.IndexedFileItem
 import com.nishant.cleanerpro.engine.AiChatTurn
 import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.ui.CleanerUiState
+import com.nishant.cleanerpro.ui.components.FileThumbnailTile
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
 import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
 
 private val QuickPrompts = listOf(
   "What can I safely delete right now?",
-  "Why is my storage filling up?",
-  "Which large files should I review?",
-  "Give me a 1-minute cleanup plan"
+  "Find large videos over 50 MB",
+  "Find WhatsApp files from last month",
+  "Which APK installers can I remove?"
 )
 
 @Composable
@@ -72,6 +75,7 @@ fun AiAssistantScreen(
   onQuickCleanSafe: () -> Unit,
   onStartDeepScan: () -> Unit,
   onOpenCleanCategory: (String) -> Unit,
+  onPreviewItem: (IndexedFileItem) -> Unit,
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
@@ -191,6 +195,48 @@ fun AiAssistantScreen(
       }
 
       Spacer(modifier = Modifier.height(10.dp))
+
+      if (state.nlSearchResults.isNotEmpty()) {
+        Text(
+          text = "Matching Files on Device (${state.nlSearchResults.size})",
+          style = MaterialTheme.typography.labelLarge,
+          color = glass.accentBlue
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(state.nlSearchResults.take(12), key = { "nl_${it.uniqueKey}" }) { item ->
+            GlassCard(
+              onClick = { onPreviewItem(item) },
+              hapticsEnabled = haptics,
+              reduceMotion = reduceMotion,
+              contentPadding = PaddingValues(10.dp),
+              modifier = Modifier.widthIn(max = 200.dp)
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                FileThumbnailTile(item = item, size = 38.dp)
+                Column {
+                  Text(
+                    text = item.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = glass.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                  Text(
+                    text = FormatUtils.formatBytes(item.sizeBytes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glass.accentMint
+                  )
+                }
+              }
+            }
+          }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+      }
 
       // Chat Messages
       LazyColumn(

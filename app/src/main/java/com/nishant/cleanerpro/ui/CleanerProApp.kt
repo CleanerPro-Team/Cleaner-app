@@ -29,15 +29,16 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.DashboardCustomize
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.DashboardCustomize
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -53,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,15 +80,19 @@ import com.nishant.cleanerpro.ui.components.LiquidGlassBackground
 import com.nishant.cleanerpro.ui.components.OriginalPreviewBottomSheet
 import com.nishant.cleanerpro.ui.components.SmartScanOrbModal
 import com.nishant.cleanerpro.ui.screens.AiAssistantScreen
-import com.nishant.cleanerpro.ui.screens.AppsScreen
+import com.nishant.cleanerpro.ui.screens.AppLockScreen
 import com.nishant.cleanerpro.ui.screens.CleanCategoryFilter
 import com.nishant.cleanerpro.ui.screens.CleanScreen
 import com.nishant.cleanerpro.ui.screens.DashboardScreen
+import com.nishant.cleanerpro.ui.screens.FilesScreen
 import com.nishant.cleanerpro.ui.screens.OnboardingFlow
 import com.nishant.cleanerpro.ui.screens.QuickLaunchSplash
 import com.nishant.cleanerpro.ui.screens.SettingsScreen
+import com.nishant.cleanerpro.ui.screens.SuiteHubScreen
+import com.nishant.cleanerpro.ui.screens.SuiteSection
 import com.nishant.cleanerpro.ui.theme.CleanerProTheme
 import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
+import kotlinx.coroutines.launch
 
 private data class NavDestination(
   val route: String,
@@ -98,8 +104,8 @@ private data class NavDestination(
 private val TopDestinations = listOf(
   NavDestination("home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
   NavDestination("clean", "Clean", Icons.Filled.CleaningServices, Icons.Outlined.CleaningServices),
-  NavDestination("assistant", "AI", Icons.Rounded.AutoAwesome, Icons.Rounded.AutoAwesome),
-  NavDestination("apps", "Apps", Icons.Filled.Apps, Icons.Outlined.Apps),
+  NavDestination("files", "Files", Icons.Filled.Folder, Icons.Outlined.Folder),
+  NavDestination("apps", "Suite", Icons.Filled.DashboardCustomize, Icons.Outlined.DashboardCustomize),
   NavDestination("settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 )
 
@@ -132,6 +138,7 @@ private fun CleanerProShell(
   skipLaunchSplash: Boolean
 ) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
   val currentRoute = backStackEntry?.destination?.route ?: "home"
@@ -140,6 +147,7 @@ private fun CleanerProShell(
   var showSplash by rememberSaveable { mutableStateOf(!skipLaunchSplash) }
   var forceShowOnboarding by rememberSaveable { mutableStateOf(false) }
   var cleanCategoryKey by rememberSaveable { mutableStateOf(CleanCategoryFilter.TOP_PICKS.key) }
+  var suiteSectionKey by rememberSaveable { mutableStateOf(SuiteSection.APPS.key) }
 
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     viewModel.refreshEnvironment()
@@ -151,15 +159,26 @@ private fun CleanerProShell(
     viewModel.dismissBanner()
   }
 
+  fun handleSafTreeUriResult(uri: Uri?) {
+    if (uri == null) return
+    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+    val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+    val label = docId?.substringAfter(':', docId)?.ifBlank { "Selected Folder" } ?: "Selected Folder"
+    viewModel.registerSafTree(uri, label)
+  }
+
   val safLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocumentTree()
   ) { uri: Uri? ->
-    if (uri != null) {
-      val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-      runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
-      val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
-      val label = docId?.substringAfter(':', docId)?.ifBlank { "Selected Folder" } ?: "Selected Folder"
-      viewModel.registerSafTree(uri, label)
+    handleSafTreeUriResult(uri)
+  }
+
+  val sdCardSafLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult()
+  ) { result ->
+    if (result.resultCode == Activity.RESULT_OK) {
+      handleSafTreeUriResult(result.data?.data)
     }
   }
 
@@ -171,7 +190,7 @@ private fun CleanerProShell(
     }
   }
 
-  val legacyStorageLauncher = rememberLauncherForActivityResult(
+  val mediaOrLegacyStorageLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestMultiplePermissions()
   ) { _ ->
     viewModel.refreshEnvironment()
@@ -192,6 +211,30 @@ private fun CleanerProShell(
     viewModel.onMediaDeleteConfirmationResult(approved = result.resultCode == Activity.RESULT_OK)
   }
 
+  val vaultPickFileLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri: Uri? ->
+    if (uri != null) {
+      viewModel.lockPickedUriInVault(uri)
+    }
+  }
+
+  val exportBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/json")
+  ) { uri: Uri? ->
+    if (uri != null) {
+      viewModel.exportBackupJson(uri)
+    }
+  }
+
+  val importBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri: Uri? ->
+    if (uri != null) {
+      viewModel.importBackupJson(uri)
+    }
+  }
+
   LaunchedEffect(state.pendingMediaConfirmation) {
     val req = state.pendingMediaConfirmation ?: return@LaunchedEffect
     runCatching {
@@ -205,16 +248,30 @@ private fun CleanerProShell(
 
   fun requestStoragePermission() {
     if (state.permissions.isAllFilesAccessSupported) {
-      runCatching {
-        context.startActivity(container.permissionChecker.buildAllFilesSettingsIntent())
+      val opened = container.permissionChecker.launchAllFilesAccessSettings()
+      if (!opened) {
+        viewModel.postBannerMessage("Could not open Android All Files settings on this device")
       }
     } else {
-      legacyStorageLauncher.launch(
-        arrayOf(
-          Manifest.permission.READ_EXTERNAL_STORAGE,
-          Manifest.permission.WRITE_EXTERNAL_STORAGE
-        )
-      )
+      mediaOrLegacyStorageLauncher.launch(container.permissionChecker.requiredRuntimeMediaPermissions())
+    }
+  }
+
+  fun requestMediaAccess() {
+    mediaOrLegacyStorageLauncher.launch(container.permissionChecker.requiredRuntimeMediaPermissions())
+  }
+
+  fun openSafeSafPicker() {
+    safLauncher.launch(container.permissionChecker.buildSafeSafInitialUri())
+  }
+
+  fun openSdCardSafPicker() {
+    val sdIntent = container.permissionChecker.buildRemovableVolumeSafIntent()
+    if (sdIntent != null) {
+      runCatching { sdCardSafLauncher.launch(sdIntent) }
+        .onFailure { openSafeSafPicker() }
+    } else {
+      viewModel.postBannerMessage("No removable SD card detected on this device")
     }
   }
 
@@ -254,13 +311,20 @@ private fun CleanerProShell(
         reduceMotion = state.settings.reduceMotion,
         onSaveLocalAccount = viewModel::saveLocalAccount,
         onRequestStorageAccess = ::requestStoragePermission,
-        onAddFolder = { safLauncher.launch(null) },
+        onRequestMediaAccess = ::requestMediaAccess,
+        onAddFolder = ::openSafeSafPicker,
+        onAddSdCard = ::openSdCardSafPicker,
         onRequestNotifications = ::requestNotificationPermission,
         onRequestUsageAccess = ::requestUsageAccess,
         onFinish = {
           forceShowOnboarding = false
           viewModel.completeOnboarding()
         }
+      )
+    } else if (state.settings.appLockEnabled && !state.isAppUnlocked) {
+      AppLockScreen(
+        profileName = state.settings.profileName,
+        onVerifyPin = viewModel::unlockWithPin
       )
     } else {
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -299,6 +363,11 @@ private fun CleanerProShell(
                       cleanCategoryKey = categoryKey
                       navigateTopLevel("clean")
                     },
+                    onOpenFiles = { navigateTopLevel("files") },
+                    onOpenSuiteSection = { sectionKey ->
+                      suiteSectionKey = sectionKey
+                      navigateTopLevel("apps")
+                    },
                     onOpenAiAssistant = { navigateTopLevel("assistant") },
                     onOpenSettings = { navigateTopLevel("settings") }
                   )
@@ -314,10 +383,15 @@ private fun CleanerProShell(
                     onSelectAllSafe = viewModel::selectSafeCandidates,
                     onQuickCleanSafe = viewModel::quickCleanSafeNow,
                     onSelectDuplicateExtras = viewModel::selectDuplicateExtrasInGroup,
+                    onSelectSimilarExtras = viewModel::selectSimilarExtrasInGroup,
                     onSelectAllDuplicateExtras = viewModel::selectAllDuplicateExtras,
                     onClearSelection = viewModel::clearSelection,
                     onPreviewItem = viewModel::openPreview,
                     onReviewCleanup = viewModel::requestCleanupReview,
+                    onMoveToTrash = viewModel::moveIndexedItemsToTrash,
+                    onRestoreTrashItem = viewModel::restoreTrashItem,
+                    onPurgeTrashItem = viewModel::purgeTrashItem,
+                    onEmptyRecycleBin = viewModel::emptyRecycleBin,
                     onSetLargeThresholdMb = viewModel::setLargeFileThresholdMb,
                     onLaunchPhotoPicker = {
                       photoPickerLauncher.launch(
@@ -325,6 +399,43 @@ private fun CleanerProShell(
                       )
                     },
                     onStartDeepScan = { viewModel.startDeepScan(quickCleanAfter = false) }
+                  )
+                }
+                composable("files") {
+                  FilesScreen(
+                    state = state,
+                    isExpandedWidth = isExpandedWidth,
+                    onBrowsePath = viewModel::loadPanePath,
+                    onBrowseSafTree = viewModel::loadPaneSafTree,
+                    onNavigateUp = viewModel::navigatePaneUp,
+                    onToggleSelect = viewModel::togglePaneEntrySelection,
+                    onClearSelection = viewModel::clearPaneSelection,
+                    onCreateFolder = viewModel::createFolderInPane,
+                    onRenameEntry = viewModel::renameFileEntry,
+                    onBatchRenameSelected = viewModel::batchRenamePaneSelected,
+                    onCopyOrMoveBetweenPanes = viewModel::copyOrMoveSelectedBetweenPanes,
+                    onMoveSelectedToTrash = viewModel::movePaneSelectedToTrash,
+                    onCompressSelectedToZip = viewModel::compressPaneSelectedToZip,
+                    onInspectArchive = viewModel::inspectArchiveEntry,
+                    onExtractArchive = viewModel::extractArchiveEntry,
+                    onDismissArchiveInspect = viewModel::dismissArchiveInspect,
+                    onToggleFavoriteFolder = viewModel::toggleFavoriteFolder,
+                    onLockEntryInVault = viewModel::lockFileEntryInVault,
+                    onOpenEntryExternal = { entry ->
+                      val intent = container.fileManager.buildOpenIntent(entry)
+                      if (intent != null) {
+                        runCatching { context.startActivity(Intent.createChooser(intent, entry.name)) }
+                      }
+                    },
+                    onShareEntry = { entry ->
+                      val intent = container.fileManager.buildShareIntent(entry)
+                      if (intent != null) {
+                        runCatching { context.startActivity(Intent.createChooser(intent, "Share ${entry.name}")) }
+                      }
+                    },
+                    onSetDualPane = viewModel::setDualPaneFiles,
+                    onSetGridMode = viewModel::setFileGridMode,
+                    onAddSafFolder = ::openSafeSafPicker
                   )
                 }
                 composable("assistant") {
@@ -339,12 +450,15 @@ private fun CleanerProShell(
                     onOpenCleanCategory = { categoryKey ->
                       cleanCategoryKey = categoryKey
                       navigateTopLevel("clean")
-                    }
+                    },
+                    onPreviewItem = viewModel::openPreview
                   )
                 }
                 composable("apps") {
-                  AppsScreen(
+                  SuiteHubScreen(
                     state = state,
+                    activeSectionKey = suiteSectionKey,
+                    onSelectSectionKey = { suiteSectionKey = it },
                     isExpandedWidth = isExpandedWidth,
                     onLoadApps = { viewModel.loadInstalledApps(forceRefresh = true) },
                     onToggleSystemApps = viewModel::toggleShowSystemApps,
@@ -358,7 +472,34 @@ private fun CleanerProShell(
                         context.startActivity(container.appAnalyzerEngine.buildUninstallIntent(pkg))
                       }
                     },
-                    onRequestUsageAccess = ::requestUsageAccess
+                    onRequestUsageAccess = ::requestUsageAccess,
+                    onRefreshDeviceIntel = viewModel::refreshDeviceIntelligence,
+                    onAddFileToVault = { vaultPickFileLauncher.launch(arrayOf("*/*")) },
+                    onPreviewVaultItem = { vaultItem ->
+                      scope.launch {
+                        container.privacyVault.decryptToPreviewIntent(vaultItem)
+                          .onSuccess { intent ->
+                            runCatching { context.startActivity(Intent.createChooser(intent, vaultItem.originalName)) }
+                          }
+                          .onFailure { err ->
+                            viewModel.postBannerMessage(err.localizedMessage ?: "Could not preview vault item")
+                          }
+                      }
+                    },
+                    onRestoreVaultItem = viewModel::restoreVaultItem,
+                    onDeleteVaultItem = viewModel::deleteVaultItem,
+                    onSetAppLockPin = viewModel::setAppLockPin,
+                    onDisableAppLock = viewModel::disableAppLock,
+                    onClearClipboard = viewModel::clearClipboardSafely,
+                    onRunAutomationNow = viewModel::runAutomationCheckNow,
+                    onMarkAlertsRead = viewModel::markAutomationAlertsRead,
+                    onToggleBatteryFriendly = viewModel::setBatteryFriendlyScheduling,
+                    onToggleWeeklyReport = viewModel::setWeeklyReportEnabled,
+                    onToggleLargeFileAlert = viewModel::setLargeFileAlertEnabled,
+                    onToggleDuplicateReminder = viewModel::setDuplicateReminderEnabled,
+                    onToggleDownloadsMonitor = viewModel::setDownloadsMonitorEnabled,
+                    onExportBackup = { exportBackupLauncher.launch("cleaner_pro_backup.json") },
+                    onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) }
                   )
                 }
                 composable("settings") {
@@ -369,17 +510,21 @@ private fun CleanerProShell(
                     onClearLocalAccount = viewModel::clearLocalAccount,
                     onSetThemeMode = viewModel::setThemeMode,
                     onSetHapticsEnabled = viewModel::setHapticsEnabled,
+                    onSetSoundEffectsEnabled = viewModel::setSoundEffectsEnabled,
                     onSetReduceMotion = viewModel::setReduceMotion,
                     onToggleReminders = viewModel::setRemindersEnabled,
                     onSetReminderIntervalDays = viewModel::setReminderIntervalDays,
                     onSendTestNotification = viewModel::sendTestReminderNotification,
                     onSetScreenshotAgeDays = viewModel::setScreenshotAgeDays,
                     onToggleIncludeEmptyDirs = viewModel::setIncludeEmptyDirs,
-                    onAddSafFolder = { safLauncher.launch(null) },
+                    onAddSafFolder = ::openSafeSafPicker,
+                    onAddSdCard = ::openSdCardSafPicker,
                     onRemoveSafFolder = viewModel::removeSafTree,
                     onRequestStorageAccess = ::requestStoragePermission,
                     onRequestUsageAccess = ::requestUsageAccess,
                     onRequestNotificationPermission = ::requestNotificationPermission,
+                    onExportBackup = { exportBackupLauncher.launch("cleaner_pro_backup.json") },
+                    onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                     onClearLocalHistory = viewModel::clearAllLocalHistory,
                     onReopenOnboarding = { forceShowOnboarding = true }
                   )
@@ -436,6 +581,7 @@ private fun CleanerProShell(
     CleanupVerificationDialog(
       result = result,
       hapticsEnabled = state.settings.hapticsEnabled,
+      soundEffectsEnabled = state.settings.soundEffectsEnabled,
       reduceMotion = state.settings.reduceMotion,
       onDismiss = viewModel::dismissCleanupResult
     )

@@ -1,6 +1,7 @@
 package com.nishant.cleanerpro.engine
 
 import android.app.usage.StorageStatsManager
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -8,7 +9,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Process
-import android.os.storage.StorageManager
 import android.provider.Settings
 import com.nishant.cleanerpro.domain.model.InstalledAppInfo
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +18,23 @@ class AppAnalyzerEngine(
   private val context: Context,
   private val permissionChecker: PermissionChecker
 ) {
+
+  companion object {
+    private val SENSITIVE_PERMISSIONS = mapOf(
+      "android.permission.CAMERA" to "Camera",
+      "android.permission.RECORD_AUDIO" to "Microphone",
+      "android.permission.ACCESS_FINE_LOCATION" to "Precise Location",
+      "android.permission.ACCESS_COARSE_LOCATION" to "Location",
+      "android.permission.ACCESS_BACKGROUND_LOCATION" to "Background Location",
+      "android.permission.READ_CONTACTS" to "Contacts",
+      "android.permission.READ_SMS" to "Read SMS",
+      "android.permission.READ_CALL_LOG" to "Call Logs",
+      "android.permission.MANAGE_EXTERNAL_STORAGE" to "All Files Access",
+      "android.permission.READ_MEDIA_IMAGES" to "Photos Access",
+      "android.permission.READ_MEDIA_VIDEO" to "Videos Access",
+      "android.permission.REQUEST_INSTALL_PACKAGES" to "Install APKs"
+    )
+  }
 
   suspend fun loadLaunchableApps(includeSystemApps: Boolean): List<InstalledAppInfo> =
     withContext(Dispatchers.IO) {
@@ -33,6 +50,7 @@ class AppAnalyzerEngine(
       }
 
       val usageGranted = permissionChecker.hasUsageStatsPermission()
+      val lastUsedMap = if (usageGranted) queryLastUsedMap() else emptyMap()
       val statsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         context.getSystemService(Context.STORAGE_STATS_SERVICE) as? StorageStatsManager
       } else {
@@ -48,10 +66,13 @@ class AppAnalyzerEngine(
       for (pkg in uniquePackages) {
         val pkgInfo = try {
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
+            pm.getPackageInfo(
+              pkg,
+              PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
+            )
           } else {
             @Suppress("DEPRECATION")
-            pm.getPackageInfo(pkg, 0)
+            pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
           }
         } catch (_: Exception) {
           null
@@ -68,6 +89,9 @@ class AppAnalyzerEngine(
           @Suppress("DEPRECATION")
           pkgInfo.versionCode.toLong()
         }
+
+        val reqPerms = pkgInfo.requestedPermissions?.toList().orEmpty()
+        val sensitive = reqPerms.mapNotNull { SENSITIVE_PERMISSIONS[it] }.distinct()
 
         var appBytes: Long? = null
         var dataBytes: Long? = null
@@ -117,7 +141,10 @@ class AppAnalyzerEngine(
             cacheBytes = cacheBytes,
             externalCacheBytes = extCacheBytes,
             statsAvailable = statsAvailable,
-            statsUnavailableReason = unavailableReason
+            statsUnavailableReason = unavailableReason,
+            lastTimeUsedMillis = lastUsedMap[pkg]?.takeIf { it > 0L },
+            requestedPermissions = reqPerms,
+            sensitivePermissions = sensitive
           )
         )
       }
@@ -127,6 +154,23 @@ class AppAnalyzerEngine(
           .thenBy { it.appName.lowercase() }
       )
     }
+
+  private fun queryLastUsedMap(): Map<String, Long> {
+    val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return emptyMap()
+    val end = System.currentTimeMillis()
+    val start = end - (30L * 24L * 60L * 60L * 1000L)
+    return runCatching {
+      val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_MONTHLY, start, end)
+      val map = HashMap<String, Long>(stats.size)
+      for (entry in stats) {
+        val prev = map[entry.packageName] ?: 0L
+        if (entry.lastTimeUsed > prev) {
+          map[entry.packageName] = entry.lastTimeUsed
+        }
+      }
+      map
+    }.getOrDefault(emptyMap())
+  }
 
   fun buildAppDetailsIntent(packageName: String): Intent {
     return Intent(

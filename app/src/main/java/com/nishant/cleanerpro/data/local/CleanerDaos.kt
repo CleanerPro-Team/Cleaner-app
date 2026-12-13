@@ -83,3 +83,84 @@ interface SafTreeDao {
   @Query("DELETE FROM saf_trees WHERE treeUri = :treeUri")
   suspend fun deleteSafTree(treeUri: String)
 }
+
+@Dao
+interface StorageSnapshotDao {
+  @Query("SELECT * FROM storage_snapshots ORDER BY timestampMillis ASC LIMIT 60")
+  fun observeSnapshots(): Flow<List<StorageSnapshotEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertSnapshot(snapshot: StorageSnapshotEntity)
+
+  @Query("DELETE FROM storage_snapshots")
+  suspend fun clearSnapshots()
+}
+
+@Dao
+interface RecycleBinDao {
+  @Query("SELECT * FROM recycle_bin ORDER BY deletedAtMillis DESC")
+  fun observeTrash(): Flow<List<RecycleBinEntity>>
+
+  @Query("SELECT * FROM recycle_bin")
+  suspend fun getTrashSnapshot(): List<RecycleBinEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertTrash(entry: RecycleBinEntity): Long
+
+  @Query("DELETE FROM recycle_bin WHERE id = :id")
+  suspend fun deleteTrashById(id: Long)
+
+  @Query("DELETE FROM recycle_bin WHERE expiresAtMillis < :nowMillis")
+  suspend fun deleteExpiredTrash(nowMillis: Long)
+}
+
+@Dao
+interface VaultDao {
+  @Query("SELECT * FROM vault_items ORDER BY addedAtMillis DESC")
+  fun observeVaultItems(): Flow<List<VaultItemEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertVaultItem(item: VaultItemEntity): Long
+
+  @Query("DELETE FROM vault_items WHERE id = :id")
+  suspend fun deleteVaultItemById(id: Long)
+}
+
+@Dao
+interface FavoriteFolderDao {
+  @Query("SELECT * FROM favorite_folders ORDER BY addedAtMillis DESC")
+  fun observeFavorites(): Flow<List<FavoriteFolderEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertFavorite(fav: FavoriteFolderEntity)
+
+  @Query("DELETE FROM favorite_folders WHERE pathOrUri = :pathOrUri")
+  suspend fun deleteFavorite(pathOrUri: String)
+}
+
+@Dao
+interface BatteryTelemetryDao {
+  @Query("SELECT * FROM battery_telemetry ORDER BY timestampMillis DESC LIMIT 48")
+  fun observeBatteryHistory(): Flow<List<BatteryTelemetryEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertTelemetry(entry: BatteryTelemetryEntity)
+
+  @Query("DELETE FROM battery_telemetry")
+  suspend fun clearBatteryHistory()
+}
+
+@Dao
+interface AutomationAlertDao {
+  @Query("SELECT * FROM automation_alerts ORDER BY timestampMillis DESC LIMIT 40")
+  fun observeAlerts(): Flow<List<AutomationAlertEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAlert(alert: AutomationAlertEntity)
+
+  @Query("UPDATE automation_alerts SET isRead = 1")
+  suspend fun markAllRead()
+
+  @Query("DELETE FROM automation_alerts")
+  suspend fun clearAlerts()
+}

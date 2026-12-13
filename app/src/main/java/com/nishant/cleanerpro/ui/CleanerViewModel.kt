@@ -9,14 +9,23 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.nishant.cleanerpro.AppContainer
 import com.nishant.cleanerpro.data.local.AppThemeMode
-import com.nishant.cleanerpro.data.local.CleanupHistoryEntity
+import com.nishant.cleanerpro.data.local.AutomationAlertEntity
+import com.nishant.cleanerpro.data.local.BatteryTelemetryEntity
 import com.nishant.cleanerpro.data.local.CleanerSettings
+import com.nishant.cleanerpro.data.local.CleanupHistoryEntity
+import com.nishant.cleanerpro.data.local.FavoriteFolderEntity
+import com.nishant.cleanerpro.data.local.RecycleBinEntity
 import com.nishant.cleanerpro.data.local.ScanSessionEntity
+import com.nishant.cleanerpro.data.local.StorageSnapshotEntity
+import com.nishant.cleanerpro.data.local.VaultItemEntity
 import com.nishant.cleanerpro.domain.model.AccessSource
 import com.nishant.cleanerpro.domain.model.ApkMetadata
+import com.nishant.cleanerpro.domain.model.BlurryPhotoCandidate
 import com.nishant.cleanerpro.domain.model.CleanupExecutionResult
 import com.nishant.cleanerpro.domain.model.DeletionStatus
+import com.nishant.cleanerpro.domain.model.DeviceIntelligenceSnapshot
 import com.nishant.cleanerpro.domain.model.DuplicateGroup
+import com.nishant.cleanerpro.domain.model.FileBrowserEntry
 import com.nishant.cleanerpro.domain.model.FileCategory
 import com.nishant.cleanerpro.domain.model.IndexedFileItem
 import com.nishant.cleanerpro.domain.model.InstalledAppInfo
@@ -24,8 +33,12 @@ import com.nishant.cleanerpro.domain.model.PermissionSnapshot
 import com.nishant.cleanerpro.domain.model.RiskClassification
 import com.nishant.cleanerpro.domain.model.SafTreeGrant
 import com.nishant.cleanerpro.domain.model.ScanProgress
+import com.nishant.cleanerpro.domain.model.SimilarPhotoGroup
 import com.nishant.cleanerpro.domain.model.StorageVolumeInfo
+import com.nishant.cleanerpro.domain.model.TreemapSegment
 import com.nishant.cleanerpro.engine.AiChatTurn
+import com.nishant.cleanerpro.engine.ArchiveInspectResult
+import com.nishant.cleanerpro.engine.AutomationScheduler
 import com.nishant.cleanerpro.engine.CleanupPreparation
 import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.engine.JunkClassifier
@@ -39,10 +52,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 private const val VM_TAG = "CleanerViewModel"
@@ -52,6 +68,15 @@ enum class LargeFileSort {
   DATE_DESC,
   NAME_ASC
 }
+
+data class FileManagerPaneState(
+  val currentPath: String = "",
+  val activeSafUri: String? = null,
+  val entries: List<FileBrowserEntry> = emptyList(),
+  val selectedKeys: Set<String> = emptySet(),
+  val loading: Boolean = false,
+  val errorMessage: String? = null
+)
 
 data class CleanerUiState(
   val volumes: List<StorageVolumeInfo> = emptyList(),
@@ -70,11 +95,26 @@ data class CleanerUiState(
   val latestSession: ScanSessionEntity? = null,
   val indexedFiles: List<IndexedFileItem> = emptyList(),
   val duplicateGroups: List<DuplicateGroup> = emptyList(),
+  val similarPhotoGroups: List<SimilarPhotoGroup> = emptyList(),
+  val blurryPhotos: List<BlurryPhotoCandidate> = emptyList(),
+  val treemapSegments: List<TreemapSegment> = emptyList(),
   val apkMetadata: List<ApkMetadata> = emptyList(),
   val installedApps: List<InstalledAppInfo> = emptyList(),
   val appsLoading: Boolean = false,
   val cleanupHistory: List<CleanupHistoryEntity> = emptyList(),
+  val storageSnapshots: List<StorageSnapshotEntity> = emptyList(),
+  val recycleBinItems: List<RecycleBinEntity> = emptyList(),
+  val vaultItems: List<VaultItemEntity> = emptyList(),
+  val favoriteFolders: List<FavoriteFolderEntity> = emptyList(),
+  val batteryHistory: List<BatteryTelemetryEntity> = emptyList(),
+  val automationAlerts: List<AutomationAlertEntity> = emptyList(),
+  val deviceIntelligence: DeviceIntelligenceSnapshot? = null,
+  val primaryPane: FileManagerPaneState = FileManagerPaneState(),
+  val secondaryPane: FileManagerPaneState = FileManagerPaneState(),
+  val archiveInspectResult: Pair<FileBrowserEntry, ArchiveInspectResult>? = null,
+  val hasClipboardContent: Boolean = false,
   val settings: CleanerSettings = CleanerSettings(),
+  val isAppUnlocked: Boolean = false,
   val selectedKeys: Set<String> = emptySet(),
   val pendingDeletionItems: List<IndexedFileItem>? = null,
   val pendingMediaConfirmation: CleanupPreparation.NeedsOsMediaConfirmation? = null,
@@ -88,6 +128,7 @@ data class CleanerUiState(
   val aiMessages: List<AiChatTurn> = emptyList(),
   val aiIsStreaming: Boolean = false,
   val aiStreamingText: String = "",
+  val nlSearchResults: List<IndexedFileItem> = emptyList(),
   val statusBanner: String? = null
 ) {
   val primaryVolume: StorageVolumeInfo?
@@ -112,6 +153,12 @@ data class CleanerUiState(
 
   val oldScreenshots: List<IndexedFileItem>
     get() = indexedFiles.filter { it.category == FileCategory.SCREENSHOTS }
+
+  val screenRecordings: List<IndexedFileItem>
+    get() = indexedFiles.filter { it.category == FileCategory.SCREEN_RECORDINGS }
+
+  val whatsappMedia: List<IndexedFileItem>
+    get() = indexedFiles.filter { it.category == FileCategory.WHATSAPP_MEDIA }
 
   val blankOrCorrupted: List<IndexedFileItem>
     get() = indexedFiles.filter { it.category == FileCategory.BLANK_CORRUPTED }
@@ -145,9 +192,18 @@ class CleanerViewModel(
   private val _permissions = MutableStateFlow(container.permissionChecker.snapshot(emptyList()))
   private val _scanProgress = MutableStateFlow(ScanProgress())
   private val _duplicateGroups = MutableStateFlow<List<DuplicateGroup>>(emptyList())
+  private val _similarPhotoGroups = MutableStateFlow<List<SimilarPhotoGroup>>(emptyList())
+  private val _blurryPhotos = MutableStateFlow<List<BlurryPhotoCandidate>>(emptyList())
+  private val _treemapSegments = MutableStateFlow<List<TreemapSegment>>(emptyList())
   private val _apkMetadata = MutableStateFlow<List<ApkMetadata>>(emptyList())
   private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
   private val _appsLoading = MutableStateFlow(false)
+  private val _deviceIntelligence = MutableStateFlow<DeviceIntelligenceSnapshot?>(null)
+  private val _primaryPane = MutableStateFlow(FileManagerPaneState(currentPath = container.fileManager.defaultInternalRoot()))
+  private val _secondaryPane = MutableStateFlow(FileManagerPaneState(currentPath = container.fileManager.defaultInternalRoot()))
+  private val _archiveInspectResult = MutableStateFlow<Pair<FileBrowserEntry, ArchiveInspectResult>?>(null)
+  private val _hasClipboardContent = MutableStateFlow(false)
+  private val _isAppUnlocked = MutableStateFlow(false)
   private val _selectedKeys = MutableStateFlow<Set<String>>(emptySet())
   private val _pendingDeletionItems = MutableStateFlow<List<IndexedFileItem>?>(null)
   private val _pendingMediaConfirmation = MutableStateFlow<CleanupPreparation.NeedsOsMediaConfirmation?>(null)
@@ -160,6 +216,7 @@ class CleanerViewModel(
   private val _aiMessages = MutableStateFlow<List<AiChatTurn>>(emptyList())
   private val _aiIsStreaming = MutableStateFlow(false)
   private val _aiStreamingText = MutableStateFlow("")
+  private val _nlSearchResults = MutableStateFlow<List<IndexedFileItem>>(emptyList())
   private val _statusBanner = MutableStateFlow<String?>(null)
 
   private var scanJob: Job? = null
@@ -168,14 +225,34 @@ class CleanerViewModel(
   private var pendingAllRequestedItems: List<IndexedFileItem> = emptyList()
   private var pendingAllowProtectedOverride: Boolean = false
 
-  private val roomCombinedFlow = combine(
+  private val roomCoreFlow = combine(
     container.repository.latestSession,
     container.repository.indexedFiles,
     container.repository.cleanupHistory,
     container.repository.safTrees,
     container.repository.settings
   ) { session, files, history, safTrees, settings ->
-    RoomBundle(session, files, history, safTrees, settings)
+    RoomCoreBundle(session, files, history, safTrees, settings)
+  }
+
+  private val roomSuiteFlow = combine(
+    container.repository.storageSnapshots ?: flowOf(emptyList()),
+    container.repository.recycleBinItems ?: flowOf(emptyList()),
+    container.repository.vaultItems ?: flowOf(emptyList()),
+    container.repository.favoriteFolders ?: flowOf(emptyList()),
+    container.repository.batteryHistory ?: flowOf(emptyList())
+  ) { snapshots, trash, vault, favs, battery ->
+    RoomSuiteBundle(snapshots, trash, vault, favs, battery)
+  }
+
+  private val roomAlertsAndIntelFlow = combine(
+    container.repository.automationAlerts ?: flowOf(emptyList()),
+    _deviceIntelligence,
+    _treemapSegments,
+    _similarPhotoGroups,
+    _blurryPhotos
+  ) { alerts, intel, treemap, similar, blurry ->
+    SuiteIntelBundle(alerts, intel, treemap, similar, blurry)
   }
 
   private val transientCombinedFlow = combine(
@@ -198,22 +275,31 @@ class CleanerViewModel(
     ActionBundle(apps, loading, selected, pendingDel, pendingMedia)
   }
 
-  private val extrasFlow = combine(
+  private val fileManagerBundleFlow = combine(
+    _primaryPane,
+    _secondaryPane,
+    _archiveInspectResult,
+    _hasClipboardContent,
+    _isAppUnlocked
+  ) { primary, secondary, archive, clip, unlocked ->
+    FileSecurityBundle(primary, secondary, archive, clip, unlocked)
+  }
+
+  private val extrasCoreFlow = combine(
     _isDeleting,
     _cleanupProgressPair,
     _lastCleanupResult,
-    _previewItem,
+    _previewItem
+  ) { deleting, pair, lastRes, preview ->
+    ExtrasCoreBundle(deleting, pair, lastRes, preview)
+  }
+
+  private val pickerAndNlFlow = combine(
     _photoPickerItems,
-    _photoPickerDuplicates
-  ) { arr ->
-    ExtrasBundle(
-      isDeleting = arr[0] as Boolean,
-      progressPair = arr[1] as Pair<Int, Int>,
-      lastCleanupResult = arr[2] as CleanupExecutionResult?,
-      previewItem = arr[3] as IndexedFileItem?,
-      photoPickerItems = arr[4] as List<IndexedFileItem>,
-      photoPickerDuplicates = arr[5] as List<DuplicateGroup>
-    )
+    _photoPickerDuplicates,
+    _nlSearchResults
+  ) { pickerItems, pickerDupes, nlResults ->
+    PickerNlBundle(pickerItems, pickerDupes, nlResults)
   }
 
   private val aiFlow = combine(
@@ -225,25 +311,66 @@ class CleanerViewModel(
     AiBundle(msgs, streaming, streamText, banner)
   }
 
-  val uiState: StateFlow<CleanerUiState> = combine(
-    roomCombinedFlow,
+  private val roomAndSuiteMetaFlow = combine(
+    roomCoreFlow,
+    roomSuiteFlow,
+    roomAlertsAndIntelFlow,
+    fileManagerBundleFlow
+  ) { core, suite, intel, filesSec ->
+    MasterRoomBundle(core, suite, intel, filesSec)
+  }
+
+  private val runtimeUiMetaFlow = combine(
     transientCombinedFlow,
     selectionAndActionFlow,
-    extrasFlow,
+    extrasCoreFlow,
+    pickerAndNlFlow,
     aiFlow
-  ) { room, transient, action, extras, ai ->
+  ) { transient, action, extras, pickerNl, ai ->
+    MasterRuntimeBundle(transient, action, extras, pickerNl, ai)
+  }
+
+  val uiState: StateFlow<CleanerUiState> = combine(
+    roomAndSuiteMetaFlow,
+    runtimeUiMetaFlow
+  ) { room, runtime ->
+    val core = room.core
+    val suite = room.suite
+    val intel = room.intel
+    val filesSec = room.filesSec
+    val transient = runtime.transient
+    val action = runtime.action
+    val extras = runtime.extras
+    val pickerNl = runtime.pickerNl
+    val ai = runtime.ai
+
     CleanerUiState(
       volumes = transient.volumes,
-      permissions = transient.permissions.copy(grantedSafTrees = room.safTrees),
+      permissions = transient.permissions.copy(grantedSafTrees = core.safTrees),
       scanProgress = transient.scanProgress,
-      latestSession = room.latestSession,
-      indexedFiles = room.indexedFiles,
+      latestSession = core.latestSession,
+      indexedFiles = core.indexedFiles,
       duplicateGroups = transient.duplicateGroups,
+      similarPhotoGroups = intel.similarPhotoGroups,
+      blurryPhotos = intel.blurryPhotos,
+      treemapSegments = intel.treemapSegments,
       apkMetadata = transient.apkMetadata,
       installedApps = action.installedApps,
       appsLoading = action.appsLoading,
-      cleanupHistory = room.cleanupHistory,
-      settings = room.settings,
+      cleanupHistory = core.cleanupHistory,
+      storageSnapshots = suite.storageSnapshots,
+      recycleBinItems = suite.recycleBinItems,
+      vaultItems = suite.vaultItems,
+      favoriteFolders = suite.favoriteFolders,
+      batteryHistory = suite.batteryHistory,
+      automationAlerts = intel.automationAlerts,
+      deviceIntelligence = intel.deviceIntelligence,
+      primaryPane = filesSec.primaryPane,
+      secondaryPane = filesSec.secondaryPane,
+      archiveInspectResult = filesSec.archiveInspectResult,
+      hasClipboardContent = filesSec.hasClipboardContent,
+      settings = core.settings,
+      isAppUnlocked = filesSec.isAppUnlocked || !core.settings.appLockEnabled,
       selectedKeys = action.selectedKeys,
       pendingDeletionItems = action.pendingDeletionItems,
       pendingMediaConfirmation = action.pendingMediaConfirmation,
@@ -252,11 +379,12 @@ class CleanerViewModel(
       cleanupTotalCount = extras.progressPair.second,
       lastCleanupResult = extras.lastCleanupResult,
       previewItem = extras.previewItem,
-      photoPickerItems = extras.photoPickerItems,
-      photoPickerDuplicates = extras.photoPickerDuplicates,
+      photoPickerItems = pickerNl.photoPickerItems,
+      photoPickerDuplicates = pickerNl.photoPickerDuplicates,
       aiMessages = ai.messages,
       aiIsStreaming = ai.isStreaming,
       aiStreamingText = ai.streamingText,
+      nlSearchResults = pickerNl.nlSearchResults,
       statusBanner = ai.banner
     )
   }.stateIn(
@@ -268,11 +396,16 @@ class CleanerViewModel(
   init {
     refreshEnvironment()
     observeHydratedArtifacts()
+    refreshFileManagerPanes()
+    rescheduleAutomationFromSettings()
   }
 
   private fun observeHydratedArtifacts() {
     viewModelScope.launch {
       container.repository.indexedFiles.collect { files ->
+        _treemapSegments.value = withContext(Dispatchers.Default) {
+          container.storageIntelligence.buildTreemapSegments(files)
+        }
         val apks = files.filter { it.category == FileCategory.APK_INSTALLERS }
         if (apks.isNotEmpty()) {
           _apkMetadata.value = container.apkInspector.inspectApks(apks)
@@ -295,13 +428,55 @@ class CleanerViewModel(
     }
   }
 
+  private fun rescheduleAutomationFromSettings() {
+    viewModelScope.launch {
+      val s = container.repository.settings.first()
+      AutomationScheduler.schedulePeriodicChecks(
+        context = appContext,
+        enabled = s.remindersEnabled || s.weeklyReportEnabled || s.largeFileAlertEnabled || s.downloadsMonitorEnabled,
+        intervalDays = s.reminderIntervalDays,
+        batteryFriendly = s.batteryFriendlyScheduling
+      )
+    }
+  }
+
   fun refreshEnvironment() {
     viewModelScope.launch(Dispatchers.IO) {
+      val prevGranted = _permissions.value.isAllFilesAccessGranted
       val volumes = container.volumeInspector.inspectVolumes()
       val safTrees = container.repository.getSafTreesSnapshot()
       val perms = container.permissionChecker.snapshot(safTrees)
+      val primary = volumes.firstOrNull { it.isPrimary } ?: volumes.firstOrNull()
+      val devIntel = container.deviceIntelligence.captureSnapshot(primary)
       _volumes.value = volumes
       _permissions.value = perms
+      _deviceIntelligence.value = devIntel
+      _hasClipboardContent.value = container.privacyVault.hasClipboardContent()
+
+      if (!prevGranted && perms.isAllFilesAccessGranted) {
+        _statusBanner.value = "Deep Storage Access detected! Refreshing folders."
+        loadPanePath(isSecondary = false, path = _primaryPane.value.currentPath)
+        loadPanePath(isSecondary = true, path = _secondaryPane.value.currentPath)
+      }
+    }
+  }
+
+  fun refreshDeviceIntelligence() {
+    viewModelScope.launch(Dispatchers.IO) {
+      val primary = _volumes.value.firstOrNull { it.isPrimary } ?: _volumes.value.firstOrNull()
+      val snap = container.deviceIntelligence.captureSnapshot(primary)
+      _deviceIntelligence.value = snap
+      _hasClipboardContent.value = container.privacyVault.hasClipboardContent()
+      container.repository.recordBatteryTelemetry(
+        BatteryTelemetryEntity(
+          timestampMillis = System.currentTimeMillis(),
+          batteryPercent = snap.batteryLevelPct,
+          tempCelsius = snap.batteryTempCelsius,
+          statusLabel = snap.batteryStatusLabel,
+          plugLabel = snap.batteryPlugLabel,
+          voltageMv = snap.batteryVoltageMv
+        )
+      )
     }
   }
 
@@ -336,7 +511,7 @@ class CleanerViewModel(
 
         _scanProgress.update {
           it.copy(
-            progressPercent = 86,
+            progressPercent = 82,
             phase = "Finding exact duplicates…",
             currentLocation = "Comparing matching file sizes"
           )
@@ -360,12 +535,23 @@ class CleanerViewModel(
         }
         _duplicateGroups.value = dupes
 
+        _scanProgress.update {
+          it.copy(
+            progressPercent = 88,
+            phase = "Analyzing similar & blurry photos…",
+            currentLocation = "Perceptual photo check"
+          )
+        }
+        val (similarGroups, blurryList) = container.storageIntelligence.analyzeVisualMedia(enrichedItems)
+        _similarPhotoGroups.value = similarGroups
+        _blurryPhotos.value = blurryList
+
         val apkItems = enrichedItems.filter { it.category == FileCategory.APK_INSTALLERS }
         val apkMeta = if (apkItems.isNotEmpty()) {
           _scanProgress.update {
             it.copy(
               progressPercent = 94,
-              phase = "Checking app installers…",
+              phase = "Auditing APK installers…",
               currentLocation = "${apkItems.size} APK file(s)"
             )
           }
@@ -417,6 +603,21 @@ class CleanerViewModel(
         )
 
         container.repository.saveScanSnapshot(session, enrichedItems)
+
+        val primary = volumes.firstOrNull { it.isPrimary } ?: volumes.firstOrNull()
+        if (primary != null && primary.totalBytes > 0L) {
+          container.repository.recordStorageSnapshot(
+            StorageSnapshotEntity(
+              timestampMillis = System.currentTimeMillis(),
+              totalBytes = primary.totalBytes,
+              usedBytes = primary.usedBytes,
+              freeBytes = primary.freeBytes,
+              safeJunkBytes = safeBytes,
+              duplicateBytes = dupeWasted
+            )
+          )
+        }
+        refreshDeviceIntelligence()
 
         _scanProgress.value = ScanProgress(
           isScanning = false,
@@ -505,6 +706,348 @@ class CleanerViewModel(
     }
   }
 
+  // --- Recycle Bin ---
+
+  fun moveIndexedItemsToTrash(items: List<IndexedFileItem>) {
+    if (items.isEmpty()) return
+    viewModelScope.launch {
+      val entries = items.map { item ->
+        FileBrowserEntry(
+          key = item.uniqueKey,
+          name = item.name,
+          fullPathOrUri = item.fullPathOrUri,
+          contentUri = item.contentUri,
+          isDirectory = item.isDirectory,
+          sizeBytes = item.sizeBytes,
+          modifiedAtMillis = item.modifiedAtMillis,
+          mimeType = item.mimeType,
+          childCount = null,
+          isSafEntry = item.accessSource == AccessSource.SAF_TREE
+        )
+      }
+      val moved = container.fileManager.moveToRecycleBin(entries).getOrDefault(0)
+      if (moved > 0) {
+        container.repository.removeDeletedKeys(items.map { it.uniqueKey })
+        _selectedKeys.update { it - items.map { f -> f.uniqueKey }.toSet() }
+        refreshEnvironment()
+        refreshFileManagerPanes()
+        _statusBanner.value = "Moved $moved item(s) to Recycle Bin (kept 30 days)"
+      } else {
+        _statusBanner.value = "Selected files need permanent OS confirmation or are protected"
+      }
+    }
+  }
+
+  fun restoreTrashItem(item: RecycleBinEntity) {
+    viewModelScope.launch {
+      container.fileManager.restoreFromRecycleBin(item)
+        .onSuccess { restoredPath ->
+          refreshFileManagerPanes()
+          _statusBanner.value = "Restored ${item.originalName} to ${File(restoredPath).parentFile?.name ?: "storage"}"
+        }
+        .onFailure {
+          _statusBanner.value = it.localizedMessage ?: "Could not restore file"
+        }
+    }
+  }
+
+  fun purgeTrashItem(item: RecycleBinEntity) {
+    viewModelScope.launch {
+      container.fileManager.permanentlyDeleteFromRecycleBin(item)
+      _statusBanner.value = "Permanently removed ${item.originalName}"
+    }
+  }
+
+  fun emptyRecycleBin() {
+    viewModelScope.launch {
+      val count = container.fileManager.emptyRecycleBin()
+      _statusBanner.value = "Emptied $count item(s) from Recycle Bin"
+    }
+  }
+
+  // --- Professional File Manager ---
+
+  fun refreshFileManagerPanes() {
+    loadPanePath(isSecondary = false, path = _primaryPane.value.currentPath)
+    loadPanePath(isSecondary = true, path = _secondaryPane.value.currentPath)
+  }
+
+  fun loadPanePath(isSecondary: Boolean, path: String) {
+    val flow = if (isSecondary) _secondaryPane else _primaryPane
+    viewModelScope.launch {
+      flow.update { it.copy(currentPath = path, activeSafUri = null, loading = true, errorMessage = null) }
+      val (entries, err) = container.fileManager.listDirectory(path)
+      flow.update {
+        it.copy(
+          entries = entries,
+          selectedKeys = emptySet(),
+          loading = false,
+          errorMessage = err
+        )
+      }
+    }
+  }
+
+  fun loadPaneSafTree(isSecondary: Boolean, treeUri: String, label: String) {
+    val flow = if (isSecondary) _secondaryPane else _primaryPane
+    viewModelScope.launch {
+      flow.update { it.copy(currentPath = label, activeSafUri = treeUri, loading = true, errorMessage = null) }
+      val (entries, err) = container.fileManager.listSafTreeRoot(treeUri)
+      flow.update {
+        it.copy(
+          entries = entries,
+          selectedKeys = emptySet(),
+          loading = false,
+          errorMessage = err
+        )
+      }
+    }
+  }
+
+  fun navigatePaneUp(isSecondary: Boolean) {
+    val flow = if (isSecondary) _secondaryPane else _primaryPane
+    val current = flow.value
+    if (current.activeSafUri != null) {
+      loadPanePath(isSecondary, container.fileManager.defaultInternalRoot())
+      return
+    }
+    val parent = File(current.currentPath).parentFile
+    val rootPath = container.fileManager.defaultInternalRoot()
+    if (parent != null && current.currentPath != rootPath && parent.canRead()) {
+      loadPanePath(isSecondary, parent.absolutePath)
+    }
+  }
+
+  fun togglePaneEntrySelection(isSecondary: Boolean, key: String) {
+    val flow = if (isSecondary) _secondaryPane else _primaryPane
+    flow.update { state ->
+      val next = if (key in state.selectedKeys) state.selectedKeys - key else state.selectedKeys + key
+      state.copy(selectedKeys = next)
+    }
+  }
+
+  fun clearPaneSelection(isSecondary: Boolean) {
+    val flow = if (isSecondary) _secondaryPane else _primaryPane
+    flow.update { it.copy(selectedKeys = emptySet()) }
+  }
+
+  fun createFolderInPane(isSecondary: Boolean, folderName: String) {
+    val pane = (if (isSecondary) _secondaryPane else _primaryPane).value
+    if (pane.activeSafUri != null) {
+      _statusBanner.value = "Folder creation is supported in direct internal/SD folders"
+      return
+    }
+    viewModelScope.launch {
+      container.fileManager.createFolder(pane.currentPath, folderName)
+        .onSuccess {
+          loadPanePath(isSecondary, pane.currentPath)
+          _statusBanner.value = "Created folder ${it.name}"
+        }
+        .onFailure {
+          _statusBanner.value = it.localizedMessage ?: "Could not create folder"
+        }
+    }
+  }
+
+  fun renameFileEntry(isSecondary: Boolean, entry: FileBrowserEntry, newName: String) {
+    val pane = (if (isSecondary) _secondaryPane else _primaryPane).value
+    viewModelScope.launch {
+      container.fileManager.renameEntry(entry, newName)
+        .onSuccess {
+          if (pane.activeSafUri != null) loadPaneSafTree(isSecondary, pane.activeSafUri, pane.currentPath)
+          else loadPanePath(isSecondary, pane.currentPath)
+          _statusBanner.value = "Renamed to $newName"
+        }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "Rename failed" }
+    }
+  }
+
+  fun batchRenamePaneSelected(isSecondary: Boolean, prefix: String) {
+    val pane = (if (isSecondary) _secondaryPane else _primaryPane).value
+    val selected = pane.entries.filter { it.key in pane.selectedKeys }
+    if (selected.isEmpty()) return
+    viewModelScope.launch {
+      container.fileManager.batchRename(selected, prefix)
+        .onSuccess { count ->
+          loadPanePath(isSecondary, pane.currentPath)
+          _statusBanner.value = "Batch renamed $count file(s)"
+        }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "Batch rename failed" }
+    }
+  }
+
+  fun copyOrMoveSelectedBetweenPanes(fromSecondary: Boolean, move: Boolean) {
+    val srcPane = (if (fromSecondary) _secondaryPane else _primaryPane).value
+    val dstPane = (if (fromSecondary) _primaryPane else _secondaryPane).value
+    val entries = srcPane.entries.filter { it.key in srcPane.selectedKeys }
+    if (entries.isEmpty()) return
+    if (dstPane.activeSafUri != null) {
+      _statusBanner.value = "Switch the destination pane to an internal/SD folder first"
+      return
+    }
+    viewModelScope.launch {
+      container.fileManager.copyOrMoveFiles(entries, dstPane.currentPath, move)
+        .onSuccess { count ->
+          refreshFileManagerPanes()
+          _statusBanner.value = if (move) "Moved $count item(s)" else "Copied $count item(s)"
+        }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "Transfer failed" }
+    }
+  }
+
+  fun movePaneSelectedToTrash(isSecondary: Boolean) {
+    val pane = (if (isSecondary) _secondaryPane else _primaryPane).value
+    val entries = pane.entries.filter { it.key in pane.selectedKeys }
+    if (entries.isEmpty()) return
+    viewModelScope.launch {
+      container.fileManager.moveToRecycleBin(entries)
+        .onSuccess { count ->
+          if (pane.activeSafUri != null) loadPaneSafTree(isSecondary, pane.activeSafUri, pane.currentPath)
+          else loadPanePath(isSecondary, pane.currentPath)
+          _statusBanner.value = "Moved $count item(s) to Recycle Bin"
+        }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "Move to trash failed" }
+    }
+  }
+
+  fun compressPaneSelectedToZip(isSecondary: Boolean, archiveName: String) {
+    val pane = (if (isSecondary) _secondaryPane else _primaryPane).value
+    val entries = pane.entries.filter { it.key in pane.selectedKeys }
+    if (entries.isEmpty() || pane.activeSafUri != null) return
+    val cleanZip = if (archiveName.endsWith(".zip", true)) archiveName.trim() else "${archiveName.trim()}.zip"
+    val outPath = File(pane.currentPath, cleanZip).absolutePath
+    viewModelScope.launch {
+      container.fileManager.compressEntriesToZip(entries, outPath)
+        .onSuccess {
+          loadPanePath(isSecondary, pane.currentPath)
+          _statusBanner.value = "Created ${it.name}"
+        }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "Compression failed" }
+    }
+  }
+
+  fun inspectArchiveEntry(entry: FileBrowserEntry) {
+    viewModelScope.launch {
+      val res = container.fileManager.inspectArchive(entry)
+      _archiveInspectResult.value = entry to res
+    }
+  }
+
+  fun dismissArchiveInspect() {
+    _archiveInspectResult.value = null
+  }
+
+  fun extractArchiveEntry(isSecondary: Boolean, entry: FileBrowserEntry) {
+    val pane = (if (isSecondary) _secondaryPane else _primaryPane).value
+    val dest = File(entry.fullPathOrUri).parent ?: pane.currentPath
+    viewModelScope.launch {
+      container.fileManager.extractZipArchive(entry.fullPathOrUri, dest)
+        .onSuccess { count ->
+          _archiveInspectResult.value = null
+          loadPanePath(isSecondary, pane.currentPath)
+          _statusBanner.value = "Extracted $count file(s)"
+        }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "ZIP extraction failed" }
+    }
+  }
+
+  fun toggleFavoriteFolder(pathOrUri: String, displayName: String, isSafTree: Boolean) {
+    viewModelScope.launch {
+      val currentlyFav = uiState.value.favoriteFolders.any { it.pathOrUri == pathOrUri }
+      container.repository.toggleFavoriteFolder(pathOrUri, displayName, isSafTree, currentlyFav)
+      _statusBanner.value = if (currentlyFav) "Removed from Favorites" else "Pinned $displayName to Favorites"
+    }
+  }
+
+  fun setDualPaneFiles(enabled: Boolean) {
+    viewModelScope.launch { container.repository.setDualPaneFiles(enabled) }
+  }
+
+  fun setFileGridMode(enabled: Boolean) {
+    viewModelScope.launch { container.repository.setFileGridMode(enabled) }
+  }
+
+  // --- Privacy Vault, App Lock & Clipboard ---
+
+  fun lockFileEntryInVault(isSecondary: Boolean, entry: FileBrowserEntry) {
+    viewModelScope.launch {
+      val src = entry.contentUri ?: entry.fullPathOrUri
+      container.privacyVault.lockFileIntoVault(src, entry.name, entry.mimeType)
+        .onSuccess {
+          refreshFileManagerPanes()
+          _statusBanner.value = "Encrypted ${entry.name} inside Private Vault"
+        }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "Could not lock file" }
+    }
+  }
+
+  fun lockPickedUriInVault(uri: Uri) {
+    viewModelScope.launch {
+      var name = "Vault_Item"
+      val mime = appContext.contentResolver.getType(uri)
+      runCatching {
+        appContext.contentResolver.query(uri, null, null, null, null)?.use { c ->
+          val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (c.moveToFirst() && idx >= 0) name = c.getString(idx) ?: name
+        }
+      }
+      container.privacyVault.lockFileIntoVault(uri.toString(), name, mime)
+        .onSuccess { _statusBanner.value = "Encrypted $name inside Private Vault" }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "Vault import failed" }
+    }
+  }
+
+  fun restoreVaultItem(item: VaultItemEntity) {
+    viewModelScope.launch {
+      container.privacyVault.restoreVaultItemToStorage(item)
+        .onSuccess { _statusBanner.value = "Decrypted & restored ${item.originalName}" }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "Restore failed" }
+    }
+  }
+
+  fun deleteVaultItem(item: VaultItemEntity) {
+    viewModelScope.launch {
+      container.privacyVault.deleteVaultItemPermanently(item)
+      _statusBanner.value = "Removed ${item.originalName} from Vault"
+    }
+  }
+
+  fun clearClipboardSafely() {
+    val cleared = container.privacyVault.clearClipboardSafely()
+    _hasClipboardContent.value = container.privacyVault.hasClipboardContent()
+    _statusBanner.value = if (cleared) "System clipboard cleared" else "Clipboard already empty"
+  }
+
+  fun setAppLockPin(pin: String) {
+    viewModelScope.launch {
+      if (pin.trim().length < 4) {
+        _statusBanner.value = "Enter at least a 4-digit PIN"
+        return@launch
+      }
+      container.repository.setAppLockPin(pin)
+      _isAppUnlocked.value = true
+      _statusBanner.value = "App Lock PIN saved"
+    }
+  }
+
+  fun unlockWithPin(pin: String, onResult: (Boolean) -> Unit) {
+    viewModelScope.launch {
+      val ok = container.repository.verifyAppLockPin(pin)
+      if (ok) _isAppUnlocked.value = true
+      onResult(ok)
+    }
+  }
+
+  fun disableAppLock() {
+    viewModelScope.launch {
+      container.repository.clearAppLock()
+      _isAppUnlocked.value = true
+      _statusBanner.value = "App Lock disabled"
+    }
+  }
+
+  // --- Installed Apps ---
+
   fun loadInstalledApps(forceRefresh: Boolean = false) {
     if (_appsLoading.value) return
     if (!forceRefresh && _installedApps.value.isNotEmpty()) return
@@ -526,6 +1069,8 @@ class CleanerViewModel(
     }
   }
 
+  // --- Selection & Cleanup ---
+
   fun toggleSelection(uniqueKey: String) {
     _selectedKeys.update { current ->
       if (uniqueKey in current) current - uniqueKey else current + uniqueKey
@@ -543,6 +1088,12 @@ class CleanerViewModel(
   }
 
   fun selectDuplicateExtrasInGroup(group: DuplicateGroup) {
+    if (group.items.size <= 1) return
+    val extras = group.items.drop(1).map { it.uniqueKey }.toSet()
+    _selectedKeys.update { it + extras }
+  }
+
+  fun selectSimilarExtrasInGroup(group: SimilarPhotoGroup) {
     if (group.items.size <= 1) return
     val extras = group.items.drop(1).map { it.uniqueKey }.toSet()
     _selectedKeys.update { it + extras }
@@ -637,6 +1188,7 @@ class CleanerViewModel(
       .toSet()
     _selectedKeys.update { it - deletedKeys }
     refreshEnvironment()
+    refreshFileManagerPanes()
   }
 
   fun dismissCleanupResult() {
@@ -644,6 +1196,11 @@ class CleanerViewModel(
   }
 
   fun registerSafTree(uri: Uri, displayName: String) {
+    val blockedReason = container.permissionChecker.validateSafTreeUri(uri)
+    if (blockedReason != null) {
+      _statusBanner.value = blockedReason
+      return
+    }
     viewModelScope.launch {
       container.repository.addSafTree(uri.toString(), displayName)
       refreshEnvironment()
@@ -656,6 +1213,10 @@ class CleanerViewModel(
       container.repository.removeSafTree(treeUri)
       refreshEnvironment()
     }
+  }
+
+  fun postBannerMessage(message: String) {
+    _statusBanner.value = message
   }
 
   fun inspectPhotoPickerUris(uris: List<Uri>) {
@@ -701,12 +1262,29 @@ class CleanerViewModel(
     }
   }
 
-  // --- AI Storage Assistant (Firebase AI Logic) ---
+  // --- AI Storage Assistant & Natural-Language File Search ---
+
+  fun runNaturalLanguageSearch(query: String) {
+    val clean = query.trim()
+    if (clean.isBlank()) {
+      _nlSearchResults.value = emptyList()
+      return
+    }
+    viewModelScope.launch(Dispatchers.Default) {
+      _nlSearchResults.value = container.storageIntelligence.naturalLanguageFileSearch(
+        files = uiState.value.indexedFiles,
+        query = clean
+      )
+    }
+  }
 
   fun sendAiMessage(userText: String) {
     val cleanMsg = userText.trim()
     if (cleanMsg.isEmpty() || _aiIsStreaming.value) return
     lastAiUserMessage = cleanMsg
+
+    // Also run instant local natural-language file match for queries like "large videos" or "whatsapp pdfs"
+    runNaturalLanguageSearch(cleanMsg)
 
     val historyBeforeUser = _aiMessages.value
     val userTurn = AiChatTurn(id = UUID.randomUUID().toString(), isUser = true, text = cleanMsg)
@@ -785,6 +1363,7 @@ class CleanerViewModel(
     _aiIsStreaming.value = false
     _aiStreamingText.value = ""
     _aiMessages.value = emptyList()
+    _nlSearchResults.value = emptyList()
     lastAiUserMessage = null
   }
 
@@ -812,12 +1391,135 @@ class CleanerViewModel(
       Safe Temporary Junk: ${s.safeCandidates.size} files (${FormatUtils.formatBytes(s.safeCandidates.sumOf { it.sizeBytes })})
       Blank & Broken Files: ${s.blankOrCorrupted.size} files
       Old Screenshots: ${s.oldScreenshots.size} files (${FormatUtils.formatBytes(s.oldScreenshots.sumOf { it.sizeBytes })})
-      Old Downloads: ${s.oldDownloads.size} files (${FormatUtils.formatBytes(s.oldDownloads.sumOf { it.sizeBytes })})
+      WhatsApp Media: ${s.whatsappMedia.size} files (${FormatUtils.formatBytes(s.whatsappMedia.sumOf { it.sizeBytes })})
+      Similar Photos: ${s.similarPhotoGroups.size} groups
+      Blurry Photos: ${s.blurryPhotos.size} candidates
       Duplicates: ${s.duplicateGroups.size} groups (${FormatUtils.formatBytes(s.duplicateGroups.sumOf { it.wastedBytes })} reclaimable)
       APK Installers: ${s.apkMetadata.size} files
       Largest Files: $topLarge
       Top Heavy Apps: $topApps
     """.trimIndent()
+  }
+
+  // --- Smart Automation & Backup ---
+
+  fun runAutomationCheckNow() {
+    AutomationScheduler.runImmediateCheck(appContext)
+    _statusBanner.value = "Smart checkup queued in background"
+  }
+
+  fun markAutomationAlertsRead() {
+    viewModelScope.launch { container.repository.markAutomationAlertsRead() }
+  }
+
+  fun setBatteryFriendlyScheduling(enabled: Boolean) {
+    viewModelScope.launch {
+      container.repository.setBatteryFriendlyScheduling(enabled)
+      rescheduleAutomationFromSettings()
+    }
+  }
+
+  fun setWeeklyReportEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      container.repository.setWeeklyReportEnabled(enabled)
+      rescheduleAutomationFromSettings()
+    }
+  }
+
+  fun setLargeFileAlertEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      container.repository.setLargeFileAlertEnabled(enabled)
+      rescheduleAutomationFromSettings()
+    }
+  }
+
+  fun setDuplicateReminderEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      container.repository.setDuplicateReminderEnabled(enabled)
+      rescheduleAutomationFromSettings()
+    }
+  }
+
+  fun setDownloadsMonitorEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      container.repository.setDownloadsMonitorEnabled(enabled)
+      rescheduleAutomationFromSettings()
+    }
+  }
+
+  fun exportBackupJson(uri: Uri) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val s = uiState.value.settings
+      val json = JSONObject().apply {
+        put("version", 1)
+        put("exportedAtMillis", System.currentTimeMillis())
+        put("profileName", s.profileName)
+        put("deviceLabel", s.deviceLabel)
+        put("avatarId", s.avatarId)
+        put("storageGoalFreeGb", s.storageGoalFreeGb)
+        put("themeMode", s.themeMode.name)
+        put("hapticsEnabled", s.hapticsEnabled)
+        put("soundEffectsEnabled", s.soundEffectsEnabled)
+        put("reduceMotion", s.reduceMotion)
+        put("remindersEnabled", s.remindersEnabled)
+        put("reminderIntervalDays", s.reminderIntervalDays)
+        put("batteryFriendlyScheduling", s.batteryFriendlyScheduling)
+        put("weeklyReportEnabled", s.weeklyReportEnabled)
+        put("largeFileAlertEnabled", s.largeFileAlertEnabled)
+        put("duplicateReminderEnabled", s.duplicateReminderEnabled)
+        put("downloadsMonitorEnabled", s.downloadsMonitorEnabled)
+        put("largeFileThresholdBytes", s.largeFileThresholdBytes)
+        put("screenshotAgeDays", s.screenshotAgeDays)
+        put("includeEmptyDirs", s.includeEmptyDirs)
+      }
+      runCatching {
+        appContext.contentResolver.openOutputStream(uri)?.use { out ->
+          out.write(json.toString(2).toByteArray(Charsets.UTF_8))
+        } ?: error("Cannot write destination file")
+      }.onSuccess {
+        _statusBanner.value = "Settings backup exported"
+      }.onFailure {
+        _statusBanner.value = "Export failed: ${it.localizedMessage ?: "Permission denied"}"
+      }
+    }
+  }
+
+  fun importBackupJson(uri: Uri) {
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        val raw = appContext.contentResolver.openInputStream(uri)?.use {
+          it.bufferedReader().readText()
+        } ?: error("Cannot read backup file")
+        val json = JSONObject(raw)
+        val profile = json.optString("profileName", "")
+        val device = json.optString("deviceLabel", "My Phone")
+        val avatar = json.optInt("avatarId", 0)
+        val goal = json.optInt("storageGoalFreeGb", 10)
+        container.repository.saveLocalAccount(profile, device, avatar, goal)
+        runCatching {
+          val mode = AppThemeMode.valueOf(json.optString("themeMode", AppThemeMode.LIGHT.name))
+          container.repository.setThemeMode(mode)
+        }
+        container.repository.setHapticsEnabled(json.optBoolean("hapticsEnabled", true))
+        container.repository.setSoundEffectsEnabled(json.optBoolean("soundEffectsEnabled", true))
+        container.repository.setReduceMotion(json.optBoolean("reduceMotion", false))
+        container.repository.setRemindersEnabled(json.optBoolean("remindersEnabled", false))
+        container.repository.setReminderIntervalDays(json.optInt("reminderIntervalDays", 3))
+        container.repository.setBatteryFriendlyScheduling(json.optBoolean("batteryFriendlyScheduling", true))
+        container.repository.setWeeklyReportEnabled(json.optBoolean("weeklyReportEnabled", true))
+        container.repository.setLargeFileAlertEnabled(json.optBoolean("largeFileAlertEnabled", true))
+        container.repository.setDuplicateReminderEnabled(json.optBoolean("duplicateReminderEnabled", true))
+        container.repository.setDownloadsMonitorEnabled(json.optBoolean("downloadsMonitorEnabled", true))
+        container.repository.setLargeFileThresholdBytes(json.optLong("largeFileThresholdBytes", 50L * 1024L * 1024L))
+        container.repository.setScreenshotAgeDays(json.optInt("screenshotAgeDays", 30))
+        container.repository.setIncludeEmptyDirs(json.optBoolean("includeEmptyDirs", true))
+      }.onSuccess {
+        rescheduleAutomationFromSettings()
+        _statusBanner.value = "Backup restored cleanly"
+      }.onFailure {
+        _statusBanner.value = "Invalid backup file: ${it.localizedMessage ?: "Check JSON"}"
+      }
+    }
   }
 
   // --- Local Account & Settings ---
@@ -853,6 +1555,10 @@ class CleanerViewModel(
     viewModelScope.launch { container.repository.setHapticsEnabled(enabled) }
   }
 
+  fun setSoundEffectsEnabled(enabled: Boolean) {
+    viewModelScope.launch { container.repository.setSoundEffectsEnabled(enabled) }
+  }
+
   fun setReduceMotion(reduce: Boolean) {
     viewModelScope.launch { container.repository.setReduceMotion(reduce) }
   }
@@ -862,6 +1568,7 @@ class CleanerViewModel(
       val days = container.repository.settings.first().reminderIntervalDays
       container.repository.setRemindersEnabled(enabled)
       NotificationHelper.scheduleReminders(appContext, enabled, days)
+      rescheduleAutomationFromSettings()
       refreshEnvironment()
       if (enabled) {
         NotificationHelper.postStorageCheckupNotification(appContext)
@@ -876,6 +1583,7 @@ class CleanerViewModel(
       if (enabled) {
         NotificationHelper.scheduleReminders(appContext, true, days)
       }
+      rescheduleAutomationFromSettings()
     }
   }
 
@@ -903,6 +1611,8 @@ class CleanerViewModel(
     viewModelScope.launch {
       container.repository.clearAllLocalHistory()
       _duplicateGroups.value = emptyList()
+      _similarPhotoGroups.value = emptyList()
+      _blurryPhotos.value = emptyList()
       _apkMetadata.value = emptyList()
       _selectedKeys.value = emptySet()
       _statusBanner.value = "Local scan history cleared"
@@ -929,12 +1639,36 @@ class CleanerViewModel(
   }
 }
 
-private data class RoomBundle(
+private data class RoomCoreBundle(
   val latestSession: ScanSessionEntity?,
   val indexedFiles: List<IndexedFileItem>,
   val cleanupHistory: List<CleanupHistoryEntity>,
   val safTrees: List<SafTreeGrant>,
   val settings: CleanerSettings
+)
+
+private data class RoomSuiteBundle(
+  val storageSnapshots: List<StorageSnapshotEntity>,
+  val recycleBinItems: List<RecycleBinEntity>,
+  val vaultItems: List<VaultItemEntity>,
+  val favoriteFolders: List<FavoriteFolderEntity>,
+  val batteryHistory: List<BatteryTelemetryEntity>
+)
+
+private data class SuiteIntelBundle(
+  val automationAlerts: List<AutomationAlertEntity>,
+  val deviceIntelligence: DeviceIntelligenceSnapshot?,
+  val treemapSegments: List<TreemapSegment>,
+  val similarPhotoGroups: List<SimilarPhotoGroup>,
+  val blurryPhotos: List<BlurryPhotoCandidate>
+)
+
+private data class FileSecurityBundle(
+  val primaryPane: FileManagerPaneState,
+  val secondaryPane: FileManagerPaneState,
+  val archiveInspectResult: Pair<FileBrowserEntry, ArchiveInspectResult>?,
+  val hasClipboardContent: Boolean,
+  val isAppUnlocked: Boolean
 )
 
 private data class TransientBundle(
@@ -953,13 +1687,17 @@ private data class ActionBundle(
   val pendingMediaConfirmation: CleanupPreparation.NeedsOsMediaConfirmation?
 )
 
-private data class ExtrasBundle(
+private data class ExtrasCoreBundle(
   val isDeleting: Boolean,
   val progressPair: Pair<Int, Int>,
   val lastCleanupResult: CleanupExecutionResult?,
-  val previewItem: IndexedFileItem?,
+  val previewItem: IndexedFileItem?
+)
+
+private data class PickerNlBundle(
   val photoPickerItems: List<IndexedFileItem>,
-  val photoPickerDuplicates: List<DuplicateGroup>
+  val photoPickerDuplicates: List<DuplicateGroup>,
+  val nlSearchResults: List<IndexedFileItem>
 )
 
 private data class AiBundle(
@@ -967,4 +1705,19 @@ private data class AiBundle(
   val isStreaming: Boolean,
   val streamingText: String,
   val banner: String?
+)
+
+private data class MasterRoomBundle(
+  val core: RoomCoreBundle,
+  val suite: RoomSuiteBundle,
+  val intel: SuiteIntelBundle,
+  val filesSec: FileSecurityBundle
+)
+
+private data class MasterRuntimeBundle(
+  val transient: TransientBundle,
+  val action: ActionBundle,
+  val extras: ExtrasCoreBundle,
+  val pickerNl: PickerNlBundle,
+  val ai: AiBundle
 )

@@ -31,16 +31,22 @@ class CleanerProUiTest {
     composeRule.waitForIdle()
     composeRule.onNodeWithText("Smart Clean").assertIsDisplayed()
 
-    composeRule.onNodeWithTag("nav_assistant").performClick()
+    composeRule.onNodeWithTag("nav_files").performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithText("AI Assistant").assertIsDisplayed()
+    composeRule.onNodeWithText("File Manager").assertIsDisplayed()
 
     composeRule.onNodeWithTag("nav_apps").performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithText("App Storage").assertIsDisplayed()
+    composeRule.onNodeWithText("Device Suite").assertIsDisplayed()
 
     composeRule.onNodeWithTag("nav_settings").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithText("Settings").assertIsDisplayed()
+
+    composeRule.onNodeWithTag("nav_home").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("home_ai_button").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("AI Storage Assistant").assertIsDisplayed()
   }
 }

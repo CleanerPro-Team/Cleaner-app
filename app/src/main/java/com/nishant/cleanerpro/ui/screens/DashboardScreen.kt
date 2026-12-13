@@ -1,12 +1,15 @@
 package com.nishant.cleanerpro.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,15 +17,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.SdStorage
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.Icon
@@ -33,12 +43,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nishant.cleanerpro.data.local.StorageSnapshotEntity
+import com.nishant.cleanerpro.domain.model.TreemapSegment
 import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.ui.CleanerUiState
 import com.nishant.cleanerpro.ui.components.AnimatedStorageRing
@@ -54,6 +70,8 @@ fun DashboardScreen(
   onStartDeepScan: () -> Unit,
   onQuickCleanSafe: () -> Unit,
   onOpenCleanCategory: (String) -> Unit,
+  onOpenFiles: () -> Unit,
+  onOpenSuiteSection: (String) -> Unit,
   onOpenAiAssistant: () -> Unit,
   onOpenSettings: () -> Unit,
   modifier: Modifier = Modifier
@@ -440,6 +458,130 @@ fun DashboardScreen(
         }
       }
 
+      // Interactive Storage Treemap Card
+      if (state.treemapSegments.isNotEmpty()) {
+        item {
+          StorageTreemapCard(
+            segments = state.treemapSegments,
+            haptics = haptics,
+            reduceMotion = reduceMotion,
+            onSelectSegment = { seg -> onOpenCleanCategory(seg.categoryFilterKey) }
+          )
+        }
+      }
+
+      // Real Storage Growth Timeline Card
+      item {
+        StorageGrowthTimelineCard(
+          snapshots = state.storageSnapshots,
+          haptics = haptics,
+          reduceMotion = reduceMotion
+        )
+      }
+
+      // Smart Media & WhatsApp Strip
+      if (state.latestSession != null) {
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            QuickCleanTile(
+              title = "WhatsApp",
+              value = FormatUtils.formatBytes(state.whatsappMedia.sumOf { it.sizeBytes }),
+              subtitle = "${state.whatsappMedia.size} media",
+              icon = Icons.Outlined.PhotoLibrary,
+              tint = glass.accentMint,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = { onOpenCleanCategory("WHATSAPP") },
+              modifier = Modifier.weight(1f)
+            )
+            QuickCleanTile(
+              title = "Similar Photos",
+              value = "${state.similarPhotoGroups.size} sets",
+              subtitle = "${state.blurryPhotos.size} blurry shots",
+              icon = Icons.Outlined.Screenshot,
+              tint = glass.accentSky,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = { onOpenCleanCategory("SIMILAR") },
+              modifier = Modifier.weight(1f)
+            )
+          }
+        }
+      }
+
+      // Device Management Suite Quick Hub
+      item {
+        Text(
+          text = "Device Suite",
+          style = MaterialTheme.typography.titleLarge,
+          color = glass.textPrimary
+        )
+      }
+
+      item {
+        val dev = state.deviceIntelligence
+        val unreadAlerts = state.automationAlerts.count { !it.isRead }
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            QuickCleanTile(
+              title = "File Manager",
+              value = "Dual Pane",
+              subtitle = "ZIP, Copy, Trash",
+              icon = Icons.Outlined.FolderOpen,
+              tint = glass.accentBlue,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = onOpenFiles,
+              modifier = Modifier.weight(1f)
+            )
+            QuickCleanTile(
+              title = "Private Vault",
+              value = "${state.vaultItems.size} locked",
+              subtitle = if (state.settings.appLockEnabled) "App Lock On" else "AES-256 Vault",
+              icon = Icons.Outlined.Lock,
+              tint = glass.accentMint,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = { onOpenSuiteSection("VAULT") },
+              modifier = Modifier.weight(1f)
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            QuickCleanTile(
+              title = "Device & Battery",
+              value = dev?.let { "${it.batteryLevelPct}% • ${it.batteryTempCelsius}°C" } ?: "Inspecting",
+              subtitle = dev?.let { "RAM ${FormatUtils.formatBytes(it.ramAvailBytes)} free" } ?: "CPU & Storage health",
+              icon = Icons.Outlined.BatteryChargingFull,
+              tint = glass.accentLavender,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = { onOpenSuiteSection("DEVICE") },
+              modifier = Modifier.weight(1f)
+            )
+            QuickCleanTile(
+              title = "Automation",
+              value = if (unreadAlerts > 0) "$unreadAlerts alerts" else "Scheduled",
+              subtitle = "Backup & Reports",
+              icon = Icons.Outlined.NotificationsActive,
+              tint = glass.accentPeach,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = { onOpenSuiteSection("AUTOMATION") },
+              modifier = Modifier.weight(1f)
+            )
+          }
+        }
+      }
+
       // Real Storage Volumes Breakdown
       if (state.volumes.isNotEmpty()) {
         item {
@@ -466,7 +608,7 @@ fun DashboardScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
               ) {
                 Text(
-                  text = vol.label,
+                  text = if (vol.isRemovable) "${vol.label} (SD)" else vol.label,
                   style = MaterialTheme.typography.bodyMedium,
                   color = glass.textPrimary
                 )
@@ -493,6 +635,164 @@ fun DashboardScreen(
       }
 
       item { Spacer(modifier = Modifier.height(92.dp)) }
+    }
+  }
+}
+
+@Composable
+private fun StorageTreemapCard(
+  segments: List<TreemapSegment>,
+  haptics: Boolean,
+  reduceMotion: Boolean,
+  onSelectSegment: (TreemapSegment) -> Unit
+) {
+  val glass = LocalGlassTokens.current
+  val palette = listOf(
+    glass.accentBlue,
+    glass.accentMint,
+    glass.accentLavender,
+    glass.accentPeach,
+    glass.accentSky,
+    glass.warningAmber,
+    glass.accentRose
+  )
+
+  GlassCard(
+    hapticsEnabled = haptics,
+    reduceMotion = reduceMotion,
+    modifier = Modifier.fillMaxWidth()
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Outlined.Memory, contentDescription = null, tint = glass.accentBlue, modifier = Modifier.size(18.dp))
+        Text(text = "Storage Treemap", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+      }
+      Text(text = "Tap any block", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+    }
+    Spacer(modifier = Modifier.height(10.dp))
+
+    // Interactive segmented proportional treemap bar
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(34.dp)
+        .clip(RoundedCornerShape(12.dp)),
+      horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+      segments.take(6).forEachIndexed { idx, seg ->
+        val color = palette[idx % palette.size]
+        Box(
+          modifier = Modifier
+            .weight(seg.fraction.coerceAtLeast(0.05f))
+            .fillMaxHeight()
+            .background(color)
+            .clickable { onSelectSegment(seg) }
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+    segments.take(5).forEachIndexed { idx, seg ->
+      val color = palette[idx % palette.size]
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(10.dp))
+          .clickable { onSelectSegment(seg) }
+          .padding(vertical = 4.dp, horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(color))
+          Text(text = seg.label, style = MaterialTheme.typography.bodySmall, color = glass.textPrimary)
+        }
+        Text(
+          text = "${FormatUtils.formatBytes(seg.bytes)} (${seg.itemCount})",
+          style = MaterialTheme.typography.bodySmall,
+          color = glass.textSecondary,
+          fontWeight = FontWeight.SemiBold
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun StorageGrowthTimelineCard(
+  snapshots: List<StorageSnapshotEntity>,
+  haptics: Boolean,
+  reduceMotion: Boolean
+) {
+  val glass = LocalGlassTokens.current
+  val ordered = remember(snapshots) { snapshots.sortedBy { it.timestampMillis }.takeLast(14) }
+  GlassCard(
+    hapticsEnabled = haptics,
+    reduceMotion = reduceMotion,
+    modifier = Modifier.fillMaxWidth()
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Outlined.Timeline, contentDescription = null, tint = glass.accentMint, modifier = Modifier.size(18.dp))
+        Text(text = "Storage Timeline", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+      }
+      if (ordered.isNotEmpty()) {
+        Text(
+          text = "${ordered.size} scan point(s)",
+          style = MaterialTheme.typography.bodySmall,
+          color = glass.textSecondary
+        )
+      }
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    if (ordered.size < 2) {
+      Text(
+        text = "Cleaner Pro logs a real snapshot after each Smart Scan & scheduled checkup so you can see storage growth over time.",
+        style = MaterialTheme.typography.bodySmall,
+        color = glass.textSecondary
+      )
+    } else {
+      val minUsed = ordered.minOf { it.usedBytes }
+      val maxUsed = ordered.maxOf { it.usedBytes }.coerceAtLeast(minUsed + 1L)
+      val lineColor = glass.accentBlue
+      val dotColor = glass.accentMint
+      Canvas(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(64.dp)
+          .padding(horizontal = 6.dp, vertical = 6.dp)
+      ) {
+        val stepX = size.width / (ordered.size - 1).coerceAtLeast(1)
+        val path = Path()
+        ordered.forEachIndexed { idx, snap ->
+          val normY = ((snap.usedBytes - minUsed).toDouble() / (maxUsed - minUsed).toDouble()).toFloat()
+          val x = idx * stepX
+          val y = size.height - (normY * size.height * 0.85f) - (size.height * 0.08f)
+          if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+          drawCircle(color = dotColor, radius = 4.dp.toPx(), center = Offset(x, y))
+        }
+        drawPath(path = path, color = lineColor, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
+      }
+      val delta = ordered.last().usedBytes - ordered.first().usedBytes
+      val deltaText = when {
+        delta > 0L -> "+${FormatUtils.formatBytes(delta)} used since ${FormatUtils.formatShortDate(ordered.first().timestampMillis)}"
+        delta < 0L -> "${FormatUtils.formatBytes(-delta)} freed since ${FormatUtils.formatShortDate(ordered.first().timestampMillis)}"
+        else -> "Storage usage steady since ${FormatUtils.formatShortDate(ordered.first().timestampMillis)}"
+      }
+      Text(
+        text = deltaText,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (delta <= 0L) glass.accentMint else glass.warningAmber,
+        fontWeight = FontWeight.Medium
+      )
     }
   }
 }

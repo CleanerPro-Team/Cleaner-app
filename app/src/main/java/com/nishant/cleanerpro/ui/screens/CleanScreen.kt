@@ -24,9 +24,12 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -47,11 +50,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nishant.cleanerpro.data.local.RecycleBinEntity
 import com.nishant.cleanerpro.domain.model.ApkMetadata
+import com.nishant.cleanerpro.domain.model.BlurryPhotoCandidate
 import com.nishant.cleanerpro.domain.model.DuplicateGroup
 import com.nishant.cleanerpro.domain.model.FileCategory
 import com.nishant.cleanerpro.domain.model.IndexedFileItem
 import com.nishant.cleanerpro.domain.model.RiskClassification
+import com.nishant.cleanerpro.domain.model.SimilarPhotoGroup
 import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.ui.CleanerUiState
 import com.nishant.cleanerpro.ui.components.FileThumbnailTile
@@ -65,11 +71,16 @@ enum class CleanCategoryFilter(val key: String, val label: String) {
   ALL("ALL", "All Files"),
   TEMP_CACHE("TEMP_CACHE", "Temp & Cache"),
   DUPLICATES("DUPLICATES", "Duplicates"),
+  SIMILAR("SIMILAR", "Similar Photos"),
+  BLURRY("BLURRY", "Blurry"),
   SCREENSHOTS("SCREENSHOTS", "Old Screenshots"),
+  RECORDINGS("RECORDINGS", "Recordings"),
+  WHATSAPP("WHATSAPP", "WhatsApp"),
   BLANK("BLANK", "Blank & Broken"),
   LARGE_FILES("LARGE_FILES", "Large Files"),
   OLD_DOWNLOADS("OLD_DOWNLOADS", "Old Downloads"),
-  APKS("APKS", "APK Files")
+  APKS("APKS", "APK Files"),
+  TRASH("TRASH", "Recycle Bin")
 }
 
 enum class CleanSortOrder(val label: String) {
@@ -109,10 +120,15 @@ fun CleanScreen(
   onSelectAllSafe: () -> Unit,
   onQuickCleanSafe: () -> Unit,
   onSelectDuplicateExtras: (DuplicateGroup) -> Unit,
+  onSelectSimilarExtras: (SimilarPhotoGroup) -> Unit,
   onSelectAllDuplicateExtras: () -> Unit,
   onClearSelection: () -> Unit,
   onPreviewItem: (IndexedFileItem) -> Unit,
   onReviewCleanup: (List<IndexedFileItem>) -> Unit,
+  onMoveToTrash: (List<IndexedFileItem>) -> Unit,
+  onRestoreTrashItem: (RecycleBinEntity) -> Unit,
+  onPurgeTrashItem: (RecycleBinEntity) -> Unit,
+  onEmptyRecycleBin: () -> Unit,
   onSetLargeThresholdMb: (Long) -> Unit,
   onLaunchPhotoPicker: () -> Unit,
   onStartDeepScan: () -> Unit,
@@ -145,10 +161,13 @@ fun CleanScreen(
       CleanCategoryFilter.ALL -> state.indexedFiles
       CleanCategoryFilter.TEMP_CACHE -> state.tempAndEmpty
       CleanCategoryFilter.SCREENSHOTS -> state.oldScreenshots
+      CleanCategoryFilter.RECORDINGS -> state.screenRecordings
+      CleanCategoryFilter.WHATSAPP -> state.whatsappMedia
       CleanCategoryFilter.BLANK -> state.blankOrCorrupted
       CleanCategoryFilter.OLD_DOWNLOADS -> state.oldDownloads
       CleanCategoryFilter.LARGE_FILES -> state.largeFiles
-      CleanCategoryFilter.DUPLICATES, CleanCategoryFilter.APKS -> emptyList()
+      CleanCategoryFilter.DUPLICATES, CleanCategoryFilter.SIMILAR, CleanCategoryFilter.BLURRY,
+      CleanCategoryFilter.APKS, CleanCategoryFilter.TRASH -> emptyList()
     }
 
     val searched = categoryBase.filter { item ->
@@ -168,8 +187,12 @@ fun CleanScreen(
       }
       val matchesType = when (typeFilter) {
         CleanMediaTypeFilter.ALL -> true
-        CleanMediaTypeFilter.IMAGES -> item.category == FileCategory.IMAGES || item.category == FileCategory.SCREENSHOTS
-        CleanMediaTypeFilter.VIDEOS -> item.category == FileCategory.VIDEOS
+        CleanMediaTypeFilter.IMAGES -> item.category == FileCategory.IMAGES ||
+          item.category == FileCategory.SCREENSHOTS ||
+          (item.category == FileCategory.WHATSAPP_MEDIA && item.mimeType?.startsWith("image/") == true)
+        CleanMediaTypeFilter.VIDEOS -> item.category == FileCategory.VIDEOS ||
+          item.category == FileCategory.SCREEN_RECORDINGS ||
+          (item.category == FileCategory.WHATSAPP_MEDIA && item.mimeType?.startsWith("video/") == true)
         CleanMediaTypeFilter.AUDIO -> item.category == FileCategory.AUDIO
         CleanMediaTypeFilter.DOCS -> item.category == FileCategory.DOCUMENTS
         CleanMediaTypeFilter.ARCHIVES -> item.category == FileCategory.ARCHIVES
@@ -512,7 +535,14 @@ fun CleanScreen(
         }
 
         // Visible results bar for quick batch selection
-        if (activeFilter != CleanCategoryFilter.DUPLICATES && activeFilter != CleanCategoryFilter.APKS && filteredFiles.isNotEmpty()) {
+        val specialTabs = setOf(
+          CleanCategoryFilter.DUPLICATES,
+          CleanCategoryFilter.SIMILAR,
+          CleanCategoryFilter.BLURRY,
+          CleanCategoryFilter.APKS,
+          CleanCategoryFilter.TRASH
+        )
+        if (activeFilter !in specialTabs && filteredFiles.isNotEmpty()) {
           item {
             Row(
               modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -576,6 +606,51 @@ fun CleanScreen(
               }
             }
           }
+          CleanCategoryFilter.SIMILAR -> {
+            if (state.similarPhotoGroups.isEmpty()) {
+              item {
+                EmptyCleanCard(
+                  hasScanned = state.latestSession != null,
+                  message = "No burst/similar photo clusters detected in your recent photos.",
+                  onScan = onStartDeepScan
+                )
+              }
+            } else {
+              items(state.similarPhotoGroups, key = { it.groupId }) { group ->
+                SimilarPhotoGroupCard(
+                  group = group,
+                  selectedKeys = state.selectedKeys,
+                  haptics = haptics,
+                  reduceMotion = reduceMotion,
+                  onToggleSelect = onToggleSelect,
+                  onKeepBest = { onSelectSimilarExtras(group) },
+                  onPreview = onPreviewItem
+                )
+              }
+            }
+          }
+          CleanCategoryFilter.BLURRY -> {
+            if (state.blurryPhotos.isEmpty()) {
+              item {
+                EmptyCleanCard(
+                  hasScanned = state.latestSession != null,
+                  message = "No blurry camera shots detected.",
+                  onScan = onStartDeepScan
+                )
+              }
+            } else {
+              items(state.blurryPhotos, key = { it.item.uniqueKey }) { candidate ->
+                BlurryPhotoGlassCard(
+                  candidate = candidate,
+                  isSelected = candidate.item.uniqueKey in state.selectedKeys,
+                  haptics = haptics,
+                  reduceMotion = reduceMotion,
+                  onToggleSelect = { onToggleSelect(candidate.item.uniqueKey) },
+                  onPreview = { onPreviewItem(candidate.item) }
+                )
+              }
+            }
+          }
           CleanCategoryFilter.APKS -> {
             if (filteredApks.isEmpty()) {
               item {
@@ -595,6 +670,57 @@ fun CleanScreen(
                   onToggleSelect = { onToggleSelect(apk.fileItem.uniqueKey) },
                   onPreview = { onPreviewItem(apk.fileItem) }
                 )
+              }
+            }
+          }
+          CleanCategoryFilter.TRASH -> {
+            if (state.recycleBinItems.isNotEmpty()) {
+              item {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text(
+                    text = "${state.recycleBinItems.size} item(s) • Auto-purged after 30 days",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.textSecondary
+                  )
+                  GlassActionButton(
+                    text = "Empty All",
+                    isDestructive = true,
+                    hapticsEnabled = haptics,
+                    reduceMotion = reduceMotion,
+                    onClick = onEmptyRecycleBin
+                  )
+                }
+              }
+              items(state.recycleBinItems, key = { it.id }) { trash ->
+                RecycleBinRowCard(
+                  item = trash,
+                  haptics = haptics,
+                  reduceMotion = reduceMotion,
+                  onRestore = { onRestoreTrashItem(trash) },
+                  onPurge = { onPurgeTrashItem(trash) }
+                )
+              }
+            } else {
+              item {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                  Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                  ) {
+                    Icon(Icons.Outlined.RestoreFromTrash, contentDescription = null, tint = glass.accentMint)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Recycle Bin is empty", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                    Text(
+                      text = "Use Trash on selected files to keep a 30-day safety copy before permanent removal.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = glass.textSecondary
+                    )
+                  }
+                }
               }
             }
           }
@@ -639,6 +765,7 @@ fun CleanScreen(
           haptics = haptics,
           reduceMotion = reduceMotion,
           onClear = onClearSelection,
+          onMoveToTrash = { onMoveToTrash(state.selectedItems) },
           onReview = { onReviewCleanup(state.selectedItems) },
           modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 92.dp)
         )
@@ -841,13 +968,210 @@ private fun ApkGlassCard(
           color = if (apk.isAlreadyInstalled) glass.accentMint else glass.warningAmber,
           fontWeight = FontWeight.SemiBold
         )
+        if (!apk.securityWarning.isNullOrBlank()) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(top = 2.dp)
+          ) {
+            Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = glass.dangerRed, modifier = Modifier.size(14.dp))
+            Text(
+              text = apk.securityWarning,
+              style = MaterialTheme.typography.labelSmall,
+              color = glass.dangerRed
+            )
+          }
+        } else if (apk.sensitivePermissions.isNotEmpty()) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(top = 2.dp)
+          ) {
+            Icon(Icons.Outlined.Shield, contentDescription = null, tint = glass.textSecondary, modifier = Modifier.size(13.dp))
+            Text(
+              text = "Permissions: ${apk.sensitivePermissions.take(3).joinToString(", ")}",
+              style = MaterialTheme.typography.labelSmall,
+              color = glass.textSecondary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
         Text(
-          text = apk.fileItem.parentPath,
+          text = buildString {
+            append(apk.fileItem.parentPath)
+            if (!apk.signingSha256.isNullOrBlank()) {
+              append(" • Sig ${apk.signingSha256}")
+            }
+          },
           style = MaterialTheme.typography.bodySmall,
-          color = glass.textSecondary,
+          color = glass.textTertiary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
+      }
+    }
+  }
+}
+
+@Composable
+private fun SimilarPhotoGroupCard(
+  group: SimilarPhotoGroup,
+  selectedKeys: Set<String>,
+  haptics: Boolean,
+  reduceMotion: Boolean,
+  onToggleSelect: (String) -> Unit,
+  onKeepBest: () -> Unit,
+  onPreview: (IndexedFileItem) -> Unit
+) {
+  val glass = LocalGlassTokens.current
+  GlassCard(hapticsEnabled = haptics, reduceMotion = reduceMotion, modifier = Modifier.fillMaxWidth()) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "${group.items.size} visually similar photos",
+          style = MaterialTheme.typography.titleMedium,
+          color = glass.textPrimary
+        )
+        Text(
+          text = "Potential savings ${FormatUtils.formatBytes(group.potentialSavingsBytes)}",
+          style = MaterialTheme.typography.bodySmall,
+          color = glass.accentSky,
+          fontWeight = FontWeight.SemiBold
+        )
+      }
+      GlassActionButton(
+        text = "Keep Best",
+        isPrimary = false,
+        hapticsEnabled = haptics,
+        reduceMotion = reduceMotion,
+        onClick = onKeepBest
+      )
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    group.items.forEachIndexed { idx, item ->
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Checkbox(
+          checked = item.uniqueKey in selectedKeys,
+          onCheckedChange = { onToggleSelect(item.uniqueKey) }
+        )
+        FileThumbnailTile(item = item, size = 48.dp, onClick = { onPreview(item) })
+        Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+          Text(
+            text = if (idx == 0) "${item.name} (Largest / Best)" else item.name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = glass.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          Text(
+            text = "${FormatUtils.formatBytes(item.sizeBytes)} • ${item.parentPath}",
+            style = MaterialTheme.typography.bodySmall,
+            color = glass.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun BlurryPhotoGlassCard(
+  candidate: BlurryPhotoCandidate,
+  isSelected: Boolean,
+  haptics: Boolean,
+  reduceMotion: Boolean,
+  onToggleSelect: () -> Unit,
+  onPreview: () -> Unit
+) {
+  val glass = LocalGlassTokens.current
+  val item = candidate.item
+  GlassCard(
+    selected = isSelected,
+    onClick = onToggleSelect,
+    hapticsEnabled = haptics,
+    reduceMotion = reduceMotion,
+    contentPadding = PaddingValues(12.dp),
+    modifier = Modifier.fillMaxWidth()
+  ) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+      Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect() })
+      FileThumbnailTile(item = item, size = 50.dp, onClick = onPreview)
+      Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+        Text(
+          text = item.name,
+          style = MaterialTheme.typography.titleMedium,
+          color = glass.textPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+        Text(
+          text = "${candidate.summary} • ${FormatUtils.formatBytes(item.sizeBytes)}",
+          style = MaterialTheme.typography.bodySmall,
+          color = glass.warningAmber
+        )
+      }
+      IconButton(onClick = onPreview) {
+        Icon(Icons.Outlined.Visibility, contentDescription = "Preview", tint = glass.textSecondary)
+      }
+    }
+  }
+}
+
+@Composable
+private fun RecycleBinRowCard(
+  item: RecycleBinEntity,
+  haptics: Boolean,
+  reduceMotion: Boolean,
+  onRestore: () -> Unit,
+  onPurge: () -> Unit
+) {
+  val glass = LocalGlassTokens.current
+  GlassCard(
+    hapticsEnabled = haptics,
+    reduceMotion = reduceMotion,
+    contentPadding = PaddingValues(14.dp),
+    modifier = Modifier.fillMaxWidth()
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+      Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+        Text(
+          text = item.originalName,
+          style = MaterialTheme.typography.titleMedium,
+          color = glass.textPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+        Text(
+          text = "${FormatUtils.formatBytes(item.sizeBytes)} • Expires ${FormatUtils.formatShortDate(item.expiresAtMillis)}",
+          style = MaterialTheme.typography.bodySmall,
+          color = glass.textSecondary
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        GlassActionButton(
+          text = "Restore",
+          isPrimary = false,
+          hapticsEnabled = haptics,
+          reduceMotion = reduceMotion,
+          onClick = onRestore
+        )
+        IconButton(onClick = onPurge) {
+          Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete forever", tint = glass.dangerRed)
+        }
       }
     }
   }
@@ -896,6 +1220,7 @@ fun SelectionActionBar(
   haptics: Boolean,
   reduceMotion: Boolean,
   onClear: () -> Unit,
+  onMoveToTrash: () -> Unit,
   onReview: () -> Unit,
   modifier: Modifier = Modifier
 ) {
@@ -905,7 +1230,7 @@ fun SelectionActionBar(
     cornerRadius = 26.dp,
     hapticsEnabled = haptics,
     reduceMotion = reduceMotion,
-    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
     modifier = modifier.fillMaxWidth()
   ) {
     Row(
@@ -930,17 +1255,20 @@ fun SelectionActionBar(
           fontWeight = FontWeight.SemiBold
         )
       }
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        IconButton(onClick = onClear, enabled = !isDeleting) {
+          Icon(Icons.Outlined.Close, contentDescription = "Clear selection", tint = glass.textSecondary)
+        }
         GlassActionButton(
-          text = "Clear",
+          text = "Trash",
           isPrimary = false,
-          enabled = !isDeleting,
+          enabled = !isDeleting && selectedCount > 0,
           hapticsEnabled = haptics,
           reduceMotion = reduceMotion,
-          onClick = onClear
+          onClick = onMoveToTrash
         )
         GlassActionButton(
-          text = if (isDeleting) "Cleaning…" else "Clean",
+          text = if (isDeleting) "…" else "Clean",
           icon = Icons.Outlined.DeleteOutline,
           isDestructive = true,
           enabled = !isDeleting && selectedCount > 0,

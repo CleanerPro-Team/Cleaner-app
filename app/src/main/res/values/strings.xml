@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Cleaner Pro</string>
+    <string name="cd_app_icon">Cleaner Pro icon</string>
+    <string name="cd_deep_scan">Start deep storage scan</string>
+    <string name="cd_cancel_scan">Cancel active scan</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_select_item">Toggle item selection</string>
+    <string name="cd_expand_details">Expand item details</string>
+    <string name="cd_permissions">Permissions and access dashboard</string>
+    <string name="cd_clear_history">Clear local scan and cleanup history</string>
+</resources>

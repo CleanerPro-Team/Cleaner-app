@@ -1,0 +1,6 @@
+{
+  "name": "Cleaner Pro",
+  "description": "Offline-first storage analyzer, duplicate finder, APK inspector, and safe cleanup utility for Android phones and tablets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

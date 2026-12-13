@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -11,21 +12,26 @@ permissions:
 
 jobs:
   build:
+    name: Build and Release CleanerPro
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Checkout repository
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # 2. Configure Java
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
 
+      # 3. Configure Gradle
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # 4. Prepare debug signing keystore
       - name: Prepare debug signing keystore
         run: |
           if [ ! -f debug.keystore ]; then
@@ -39,25 +45,58 @@ jobs:
             fi
           fi
 
+      # 5. Grant Gradle execution permission
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      # 6. Run unit tests
       - name: Run pure JVM unit tests
-        run: ./gradlew :app:testDebugUnitTest --tests "com.nishant.cleanerpro.JunkClassifierTest" --tests "com.nishant.cleanerpro.DuplicateAnalyzerTest" --tests "com.nishant.cleanerpro.FormatUtilsTest" --tests "com.example.ExampleUnitTest"
+        run: |
+          ./gradlew :app:testDebugUnitTest \
+            --tests "com.nishant.cleanerpro.JunkClassifierTest" \
+            --tests "com.nishant.cleanerpro.DuplicateAnalyzerTest" \
+            --tests "com.nishant.cleanerpro.FormatUtilsTest" \
+            --tests "com.example.ExampleUnitTest"
 
+      # 7. Build Android APK
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
+      # 8. Rename APK to permanent filename
+      - name: Prepare final APK
+        run: |
+          SOURCE_APK="app/build/outputs/apk/debug/app-debug.apk"
+          FINAL_APK="CleanerPro.apk"
+
+          if [ ! -f "$SOURCE_APK" ]; then
+            echo "::error::Build failed: APK file not found."
+            exit 1
+          fi
+
+          cp "$SOURCE_APK" "$FINAL_APK"
+
+          if [ ! -s "$FINAL_APK" ]; then
+            echo "::error::Final APK is missing or empty."
+            exit 1
+          fi
+
+          echo "APK successfully prepared:"
+          ls -lh "$FINAL_APK"
+
+      # 9. Upload permanent APK artifact
       - name: Upload APK to GitHub Actions Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: CleanerPro
+          path: CleanerPro.apk
           if-no-files-found: error
+          retention-days: 30
 
-      - name: Publish GitHub Release on version tag
+      # 10. Publish GitHub Release
+      - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: CleanerPro.apk
+          fail_on_unmatched_files: true
           generate_release_notes: true

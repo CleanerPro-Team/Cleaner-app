@@ -14,14 +14,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material.icons.outlined.VideoFile
@@ -47,20 +46,25 @@ import com.nishant.cleanerpro.ui.components.FileThumbnailTile
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
 import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
-import java.util.Calendar
 
 @Composable
 fun DashboardScreen(
   state: CleanerUiState,
   isExpandedWidth: Boolean,
   onStartDeepScan: () -> Unit,
+  onQuickCleanSafe: () -> Unit,
   onOpenCleanCategory: (String) -> Unit,
+  onOpenAiAssistant: () -> Unit,
   onOpenSettings: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
-  val greeting = remember { timeOfDayGreeting() }
+  val greetingInfo = remember { currentTimeGreeting() }
+  val displayName = state.settings.profileName.ifBlank { state.settings.deviceLabel }
 
+  val safeBytes = remember(state.indexedFiles) {
+    state.safeCandidates.sumOf { it.sizeBytes }
+  }
   val topPicksBytes = remember(state.indexedFiles) {
     state.topPriorityPicks.sumOf { it.sizeBytes }
   }
@@ -94,44 +98,76 @@ fun DashboardScreen(
       contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-      // Top Bar (DESIGN.md 6.3)
+      // Top Bar with personalized time-of-day greeting, AI quick entry & local avatar
       item {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Column {
+          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
-              text = greeting,
+              text = greetingInfo.greeting,
               style = MaterialTheme.typography.bodySmall,
               color = glass.textSecondary
             )
             Text(
-              text = state.settings.profileName,
+              text = displayName,
               style = MaterialTheme.typography.headlineSmall,
-              color = glass.textPrimary
+              color = glass.textPrimary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
-          GlassCard(
-            onClick = onOpenSettings,
-            cornerRadius = 50.dp,
-            hapticsEnabled = haptics,
-            reduceMotion = reduceMotion,
-            contentPadding = PaddingValues(10.dp),
-            modifier = Modifier.testTag("home_profile_button")
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
           ) {
-            Icon(
-              imageVector = Icons.Outlined.Person,
-              contentDescription = "Profile and settings",
-              tint = glass.textPrimary,
-              modifier = Modifier.size(22.dp)
-            )
+            GlassCard(
+              onClick = onOpenAiAssistant,
+              cornerRadius = 50.dp,
+              hapticsEnabled = haptics,
+              reduceMotion = reduceMotion,
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+              modifier = Modifier.testTag("home_ai_button")
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.AutoAwesome,
+                  contentDescription = "Ask AI Assistant",
+                  tint = glass.accentBlue,
+                  modifier = Modifier.size(18.dp)
+                )
+                Text(
+                  text = "Ask AI",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = glass.accentBlue
+                )
+              }
+            }
+
+            GlassCard(
+              onClick = onOpenSettings,
+              cornerRadius = 50.dp,
+              hapticsEnabled = haptics,
+              reduceMotion = reduceMotion,
+              contentPadding = PaddingValues(4.dp),
+              modifier = Modifier.testTag("home_profile_button")
+            ) {
+              LocalAccountAvatar(
+                name = state.settings.profileName,
+                avatarId = state.settings.avatarId,
+                size = 34.dp
+              )
+            }
           }
         }
       }
 
-      // Hero Storage Card (DESIGN.md 6.3)
+      // Hero Storage Card
       item {
         GlassCard(
           elevated = true,
@@ -152,7 +188,7 @@ fun DashboardScreen(
                 .padding(horizontal = 12.dp, vertical = 5.dp)
             ) {
               Text(
-                text = "Device Storage",
+                text = state.settings.deviceLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = glass.textSecondary
               )
@@ -184,9 +220,11 @@ fun DashboardScreen(
                 Spacer(modifier = Modifier.height(16.dp))
                 SmartScanHeroCta(
                   state = state,
+                  safeBytes = safeBytes,
                   haptics = haptics,
                   reduceMotion = reduceMotion,
-                  onStartDeepScan = onStartDeepScan
+                  onStartDeepScan = onStartDeepScan,
+                  onQuickCleanSafe = onQuickCleanSafe
                 )
               }
             }
@@ -212,14 +250,16 @@ fun DashboardScreen(
         item {
           SmartScanHeroCta(
             state = state,
+            safeBytes = safeBytes,
             haptics = haptics,
             reduceMotion = reduceMotion,
-            onStartDeepScan = onStartDeepScan
+            onStartDeepScan = onStartDeepScan,
+            onQuickCleanSafe = onQuickCleanSafe
           )
         }
       }
 
-      // Small Win Insight Card (DESIGN.md 6.3)
+      // Small Win Insight Card
       if (state.topPriorityPicks.isNotEmpty()) {
         val picks = state.topPriorityPicks
         item {
@@ -263,7 +303,45 @@ fun DashboardScreen(
         }
       }
 
-      // 2-Column Quick Clean Grid (DESIGN.md 6.3)
+      // AI Storage Advisor Banner
+      item {
+        GlassCard(
+          onClick = onOpenAiAssistant,
+          hapticsEnabled = haptics,
+          reduceMotion = reduceMotion,
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            Box(
+              modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(glass.accentBlue.copy(alpha = 0.14f)),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = glass.accentBlue)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "AI Storage Assistant",
+                style = MaterialTheme.typography.titleMedium,
+                color = glass.textPrimary
+              )
+              Text(
+                text = "Ask what is safe to delete or how to free space fast",
+                style = MaterialTheme.typography.bodySmall,
+                color = glass.textSecondary
+              )
+            }
+          }
+        }
+      }
+
+      // 2-Column Quick Clean Grid
       item {
         Text(
           text = "Quick Clean",
@@ -362,7 +440,7 @@ fun DashboardScreen(
         }
       }
 
-      // Real Storage Volumes (if multiple or removable)
+      // Real Storage Volumes Breakdown
       if (state.volumes.isNotEmpty()) {
         item {
           GlassCard(
@@ -393,7 +471,7 @@ fun DashboardScreen(
                   color = glass.textPrimary
                 )
                 Text(
-                  text = "${FormatUtils.formatBytes(vol.freeBytes)} free / ${FormatUtils.formatBytes(vol.totalBytes)}",
+                  text = "${FormatUtils.formatStorageBytes(vol.freeBytes)} free / ${FormatUtils.formatStorageBytes(vol.totalBytes)}",
                   style = MaterialTheme.typography.bodySmall,
                   color = glass.textSecondary
                 )
@@ -429,7 +507,7 @@ private fun StorageNumbersSummary(state: CleanerUiState) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
       Text("Used", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
       Text(
-        text = FormatUtils.formatBytes(state.usedStorageBytes),
+        text = FormatUtils.formatStorageBytes(state.usedStorageBytes),
         style = MaterialTheme.typography.titleMedium,
         color = glass.textPrimary,
         fontWeight = FontWeight.Bold
@@ -438,7 +516,7 @@ private fun StorageNumbersSummary(state: CleanerUiState) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
       Text("Free", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
       Text(
-        text = FormatUtils.formatBytes(state.freeStorageBytes),
+        text = FormatUtils.formatStorageBytes(state.freeStorageBytes),
         style = MaterialTheme.typography.titleMedium,
         color = glass.accentMint,
         fontWeight = FontWeight.Bold
@@ -447,7 +525,7 @@ private fun StorageNumbersSummary(state: CleanerUiState) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
       Text("Total", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
       Text(
-        text = FormatUtils.formatBytes(state.totalStorageBytes),
+        text = FormatUtils.formatStorageBytes(state.totalStorageBytes),
         style = MaterialTheme.typography.titleMedium,
         color = glass.textPrimary,
         fontWeight = FontWeight.Bold
@@ -459,29 +537,52 @@ private fun StorageNumbersSummary(state: CleanerUiState) {
 @Composable
 private fun SmartScanHeroCta(
   state: CleanerUiState,
+  safeBytes: Long,
   haptics: Boolean,
   reduceMotion: Boolean,
-  onStartDeepScan: () -> Unit
+  onStartDeepScan: () -> Unit,
+  onQuickCleanSafe: () -> Unit
 ) {
   val glass = LocalGlassTokens.current
   Column(
     modifier = Modifier.fillMaxWidth(),
     horizontalAlignment = Alignment.CenterHorizontally
   ) {
-    GlassActionButton(
-      text = if (state.scanProgress.isScanning) "Scanning…" else "Smart Scan",
-      icon = Icons.Rounded.AutoAwesome,
-      enabled = !state.scanProgress.isScanning,
-      hapticsEnabled = haptics,
-      reduceMotion = reduceMotion,
-      onClick = onStartDeepScan,
-      modifier = Modifier.fillMaxWidth().height(56.dp).testTag("deep_scan_button")
-    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      GlassActionButton(
+        text = if (state.scanProgress.isScanning) "Scanning…" else "Smart Scan",
+        icon = Icons.Rounded.AutoAwesome,
+        enabled = !state.scanProgress.isScanning && !state.isDeleting,
+        hapticsEnabled = haptics,
+        reduceMotion = reduceMotion,
+        onClick = onStartDeepScan,
+        modifier = Modifier.weight(1f).height(54.dp).testTag("deep_scan_button")
+      )
+      GlassActionButton(
+        text = if (state.isDeleting) {
+          if (state.cleanupTotalCount > 0) "${state.cleanupProcessedCount}/${state.cleanupTotalCount}" else "Cleaning…"
+        } else if (safeBytes > 0L) {
+          "Clean ${FormatUtils.formatBytes(safeBytes)}"
+        } else {
+          "Quick Clean"
+        },
+        icon = Icons.Outlined.Bolt,
+        isPrimary = false,
+        enabled = !state.isDeleting && !state.scanProgress.isScanning,
+        hapticsEnabled = haptics,
+        reduceMotion = reduceMotion,
+        onClick = onQuickCleanSafe,
+        modifier = Modifier.weight(1f).height(54.dp).testTag("home_quick_clean_button")
+      )
+    }
     Spacer(modifier = Modifier.height(6.dp))
     val caption = if (state.latestSession != null) {
       "Last checked ${FormatUtils.formatDateTime(state.latestSession.completedAtMillis)}"
     } else {
-      "Tap Smart Scan to inspect real files on your phone"
+      "Tap Smart Scan or Quick Clean to inspect & free real junk"
     }
     Text(
       text = caption,
@@ -554,14 +655,5 @@ private fun QuickCleanTile(
         )
       }
     }
-  }
-}
-
-private fun timeOfDayGreeting(): String {
-  val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-  return when {
-    hour < 12 -> "Good morning"
-    hour < 17 -> "Good afternoon"
-    else -> "Good evening"
   }
 }

@@ -6,6 +6,7 @@ import com.nishant.cleanerpro.data.local.CleanerPreferences
 import com.nishant.cleanerpro.data.local.CleanerRepository
 import com.nishant.cleanerpro.engine.ApkInspector
 import com.nishant.cleanerpro.engine.AppAnalyzerEngine
+import com.nishant.cleanerpro.engine.CleanerAiAssistant
 import com.nishant.cleanerpro.engine.CleanupExecutor
 import com.nishant.cleanerpro.engine.DuplicateAnalyzer
 import com.nishant.cleanerpro.engine.PermissionChecker
@@ -30,6 +31,7 @@ class AppContainer(application: Application) {
   val apkInspector = ApkInspector(application)
   val appAnalyzerEngine = AppAnalyzerEngine(application, permissionChecker)
   val cleanupExecutor = CleanupExecutor(application, volumeInspector, repository)
+  val aiAssistant = CleanerAiAssistant()
 }
 
 class CleanerProApplication : Application() {

@@ -3,6 +3,7 @@ package com.nishant.cleanerpro.ui
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -24,11 +25,15 @@ import com.nishant.cleanerpro.domain.model.RiskClassification
 import com.nishant.cleanerpro.domain.model.SafTreeGrant
 import com.nishant.cleanerpro.domain.model.ScanProgress
 import com.nishant.cleanerpro.domain.model.StorageVolumeInfo
+import com.nishant.cleanerpro.engine.AiChatTurn
 import com.nishant.cleanerpro.engine.CleanupPreparation
+import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.engine.JunkClassifier
 import com.nishant.cleanerpro.engine.NotificationHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +43,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
+
+private const val VM_TAG = "CleanerViewModel"
 
 enum class LargeFileSort {
   SIZE_DESC,
@@ -71,20 +79,28 @@ data class CleanerUiState(
   val pendingDeletionItems: List<IndexedFileItem>? = null,
   val pendingMediaConfirmation: CleanupPreparation.NeedsOsMediaConfirmation? = null,
   val isDeleting: Boolean = false,
+  val cleanupProcessedCount: Int = 0,
+  val cleanupTotalCount: Int = 0,
   val lastCleanupResult: CleanupExecutionResult? = null,
   val previewItem: IndexedFileItem? = null,
   val photoPickerItems: List<IndexedFileItem> = emptyList(),
   val photoPickerDuplicates: List<DuplicateGroup> = emptyList(),
+  val aiMessages: List<AiChatTurn> = emptyList(),
+  val aiIsStreaming: Boolean = false,
+  val aiStreamingText: String = "",
   val statusBanner: String? = null
 ) {
+  val primaryVolume: StorageVolumeInfo?
+    get() = volumes.firstOrNull { it.isPrimary } ?: volumes.firstOrNull()
+
   val totalStorageBytes: Long
-    get() = volumes.sumOf { it.totalBytes }
+    get() = primaryVolume?.totalBytes ?: 0L
 
   val freeStorageBytes: Long
-    get() = volumes.sumOf { it.freeBytes }
+    get() = primaryVolume?.freeBytes ?: 0L
 
   val usedStorageBytes: Long
-    get() = volumes.sumOf { it.usedBytes }
+    get() = primaryVolume?.usedBytes ?: 0L
 
   val safeCandidates: List<IndexedFileItem>
     get() = indexedFiles.filter { it.riskClassification == RiskClassification.SAFE_CANDIDATE }
@@ -136,13 +152,19 @@ class CleanerViewModel(
   private val _pendingDeletionItems = MutableStateFlow<List<IndexedFileItem>?>(null)
   private val _pendingMediaConfirmation = MutableStateFlow<CleanupPreparation.NeedsOsMediaConfirmation?>(null)
   private val _isDeleting = MutableStateFlow(false)
+  private val _cleanupProgressPair = MutableStateFlow(0 to 0)
   private val _lastCleanupResult = MutableStateFlow<CleanupExecutionResult?>(null)
   private val _previewItem = MutableStateFlow<IndexedFileItem?>(null)
   private val _photoPickerItems = MutableStateFlow<List<IndexedFileItem>>(emptyList())
   private val _photoPickerDuplicates = MutableStateFlow<List<DuplicateGroup>>(emptyList())
+  private val _aiMessages = MutableStateFlow<List<AiChatTurn>>(emptyList())
+  private val _aiIsStreaming = MutableStateFlow(false)
+  private val _aiStreamingText = MutableStateFlow("")
   private val _statusBanner = MutableStateFlow<String?>(null)
 
   private var scanJob: Job? = null
+  private var aiJob: Job? = null
+  private var lastAiUserMessage: String? = null
   private var pendingAllRequestedItems: List<IndexedFileItem> = emptyList()
   private var pendingAllowProtectedOverride: Boolean = false
 
@@ -178,12 +200,29 @@ class CleanerViewModel(
 
   private val extrasFlow = combine(
     _isDeleting,
+    _cleanupProgressPair,
     _lastCleanupResult,
     _previewItem,
     _photoPickerItems,
     _photoPickerDuplicates
-  ) { deleting, cleanupRes, preview, pickerItems, pickerDupes ->
-    ExtrasBundle(deleting, cleanupRes, preview, pickerItems, pickerDupes)
+  ) { arr ->
+    ExtrasBundle(
+      isDeleting = arr[0] as Boolean,
+      progressPair = arr[1] as Pair<Int, Int>,
+      lastCleanupResult = arr[2] as CleanupExecutionResult?,
+      previewItem = arr[3] as IndexedFileItem?,
+      photoPickerItems = arr[4] as List<IndexedFileItem>,
+      photoPickerDuplicates = arr[5] as List<DuplicateGroup>
+    )
+  }
+
+  private val aiFlow = combine(
+    _aiMessages,
+    _aiIsStreaming,
+    _aiStreamingText,
+    _statusBanner
+  ) { msgs, streaming, streamText, banner ->
+    AiBundle(msgs, streaming, streamText, banner)
   }
 
   val uiState: StateFlow<CleanerUiState> = combine(
@@ -191,8 +230,8 @@ class CleanerViewModel(
     transientCombinedFlow,
     selectionAndActionFlow,
     extrasFlow,
-    _statusBanner
-  ) { room, transient, action, extras, banner ->
+    aiFlow
+  ) { room, transient, action, extras, ai ->
     CleanerUiState(
       volumes = transient.volumes,
       permissions = transient.permissions.copy(grantedSafTrees = room.safTrees),
@@ -209,11 +248,16 @@ class CleanerViewModel(
       pendingDeletionItems = action.pendingDeletionItems,
       pendingMediaConfirmation = action.pendingMediaConfirmation,
       isDeleting = extras.isDeleting,
+      cleanupProcessedCount = extras.progressPair.first,
+      cleanupTotalCount = extras.progressPair.second,
       lastCleanupResult = extras.lastCleanupResult,
       previewItem = extras.previewItem,
       photoPickerItems = extras.photoPickerItems,
       photoPickerDuplicates = extras.photoPickerDuplicates,
-      statusBanner = banner
+      aiMessages = ai.messages,
+      aiIsStreaming = ai.isStreaming,
+      aiStreamingText = ai.streamingText,
+      statusBanner = ai.banner
     )
   }.stateIn(
     scope = viewModelScope,
@@ -261,7 +305,7 @@ class CleanerViewModel(
     }
   }
 
-  fun startDeepScan() {
+  fun startDeepScan(quickCleanAfter: Boolean = false) {
     if (scanJob?.isActive == true) return
     scanJob = viewModelScope.launch {
       val startedAt = System.currentTimeMillis()
@@ -383,7 +427,16 @@ class CleanerViewModel(
           clutterBytesFound = safeBytes + dupeWasted,
           duplicatesHashed = hashLookup.size
         )
-      } catch (_: kotlinx.coroutines.CancellationException) {
+
+        if (quickCleanAfter) {
+          val safeNow = enrichedItems.filter { it.riskClassification == RiskClassification.SAFE_CANDIDATE }
+          if (safeNow.isNotEmpty()) {
+            executeImmediateItems(safeNow, allowProtectedOverride = false)
+          } else {
+            _statusBanner.value = "Your phone has no temporary junk files right now"
+          }
+        }
+      } catch (_: CancellationException) {
         _scanProgress.value = ScanProgress(isScanning = false, phase = "Cancelled")
         _statusBanner.value = "Scan stopped"
       } catch (e: Throwable) {
@@ -400,6 +453,56 @@ class CleanerViewModel(
   fun cancelScan() {
     scanJob?.cancel()
     _scanProgress.value = ScanProgress(isScanning = false, phase = "Cancelled")
+  }
+
+  fun quickCleanSafeNow() {
+    if (_isDeleting.value) return
+    val safeNow = uiState.value.safeCandidates
+    if (safeNow.isEmpty()) {
+      if (uiState.value.latestSession == null) {
+        startDeepScan(quickCleanAfter = true)
+      } else {
+        _statusBanner.value = "No temporary junk files found to clean"
+      }
+      return
+    }
+    executeImmediateItems(safeNow, allowProtectedOverride = false)
+  }
+
+  private fun executeImmediateItems(
+    items: List<IndexedFileItem>,
+    allowProtectedOverride: Boolean
+  ) {
+    if (items.isEmpty() || _isDeleting.value) return
+    pendingAllRequestedItems = items
+    pendingAllowProtectedOverride = allowProtectedOverride
+
+    viewModelScope.launch {
+      _isDeleting.value = true
+      _cleanupProgressPair.value = 0 to items.size
+      try {
+        when (val prep = withContext(Dispatchers.IO) {
+          container.cleanupExecutor.prepareDeletion(items, allowProtectedOverride)
+        }) {
+          is CleanupPreparation.NeedsOsMediaConfirmation -> {
+            _pendingMediaConfirmation.value = prep
+          }
+          is CleanupPreparation.ReadyToExecuteDirect -> {
+            val result = container.cleanupExecutor.executeCleanup(
+              requestedItems = items,
+              allowProtectedOverride = allowProtectedOverride,
+              onProgress = { done, total -> _cleanupProgressPair.value = done to total }
+            )
+            handleCleanupComplete(result)
+          }
+        }
+      } catch (t: Throwable) {
+        _isDeleting.value = false
+        _cleanupProgressPair.value = 0 to 0
+        pendingAllRequestedItems = emptyList()
+        _statusBanner.value = "Cleanup couldn't start: ${t.localizedMessage ?: "Try fewer items"}"
+      }
+    }
   }
 
   fun loadInstalledApps(forceRefresh: Boolean = false) {
@@ -474,35 +577,14 @@ class CleanerViewModel(
   fun confirmAndExecuteCleanup(allowProtectedOverride: Boolean) {
     val items = _pendingDeletionItems.value ?: return
     _pendingDeletionItems.value = null
-    pendingAllRequestedItems = items
-    pendingAllowProtectedOverride = allowProtectedOverride
-
-    viewModelScope.launch {
-      _isDeleting.value = true
-      try {
-        when (val prep = withContext(Dispatchers.IO) {
-          container.cleanupExecutor.prepareDeletion(items, allowProtectedOverride)
-        }) {
-          is CleanupPreparation.NeedsOsMediaConfirmation -> {
-            _pendingMediaConfirmation.value = prep
-          }
-          is CleanupPreparation.ReadyToExecuteDirect -> {
-            val result = container.cleanupExecutor.executeCleanup(
-              requestedItems = items,
-              allowProtectedOverride = allowProtectedOverride
-            )
-            handleCleanupComplete(result)
-          }
-        }
-      } catch (t: Throwable) {
-        _isDeleting.value = false
-        _statusBanner.value = "Cleanup couldn't start: ${t.localizedMessage ?: "Try fewer items"}"
-      }
-    }
+    executeImmediateItems(items, allowProtectedOverride)
   }
 
   fun onMediaDeleteConfirmationResult(approved: Boolean) {
-    val currentPrep = _pendingMediaConfirmation.value ?: return
+    val currentPrep = _pendingMediaConfirmation.value ?: run {
+      _isDeleting.value = false
+      return
+    }
     _pendingMediaConfirmation.value = null
 
     viewModelScope.launch {
@@ -523,18 +605,30 @@ class CleanerViewModel(
         val result = container.cleanupExecutor.executeCleanup(
           requestedItems = pendingAllRequestedItems,
           allowProtectedOverride = pendingAllowProtectedOverride,
-          alreadyConfirmedMediaItems = confirmedMediaItems
+          alreadyConfirmedMediaItems = confirmedMediaItems,
+          onProgress = { done, total -> _cleanupProgressPair.value = done to total }
         )
         handleCleanupComplete(result)
       } catch (t: Throwable) {
         _isDeleting.value = false
+        _cleanupProgressPair.value = 0 to 0
+        pendingAllRequestedItems = emptyList()
         _statusBanner.value = "Cleanup error: ${t.localizedMessage ?: "Some items remained"}"
       }
     }
   }
 
+  fun onMediaDeleteLaunchFailed(message: String?) {
+    _pendingMediaConfirmation.value = null
+    _isDeleting.value = false
+    _cleanupProgressPair.value = 0 to 0
+    pendingAllRequestedItems = emptyList()
+    _statusBanner.value = "Could not open Android delete confirmation: ${message ?: "Try again"}"
+  }
+
   private fun handleCleanupComplete(result: CleanupExecutionResult) {
     _isDeleting.value = false
+    _cleanupProgressPair.value = 0 to 0
     pendingAllRequestedItems = emptyList()
     _lastCleanupResult.value = result
     val deletedKeys = result.outcomes
@@ -604,6 +698,146 @@ class CleanerViewModel(
       }
       _photoPickerItems.value = items
       _photoPickerDuplicates.value = container.duplicateAnalyzer.findDuplicates(items)
+    }
+  }
+
+  // --- AI Storage Assistant (Firebase AI Logic) ---
+
+  fun sendAiMessage(userText: String) {
+    val cleanMsg = userText.trim()
+    if (cleanMsg.isEmpty() || _aiIsStreaming.value) return
+    lastAiUserMessage = cleanMsg
+
+    val historyBeforeUser = _aiMessages.value
+    val userTurn = AiChatTurn(id = UUID.randomUUID().toString(), isUser = true, text = cleanMsg)
+    _aiMessages.value = historyBeforeUser + userTurn
+    _aiIsStreaming.value = true
+    _aiStreamingText.value = ""
+
+    aiJob?.cancel()
+    aiJob = viewModelScope.launch {
+      try {
+        val snapshotContext = buildRealDeviceContextForAi()
+        var latestReply = ""
+        container.aiAssistant.streamChatReply(
+          history = historyBeforeUser,
+          userMessage = cleanMsg,
+          deviceSnapshotContext = snapshotContext
+        ).collect { partial ->
+          latestReply = partial
+          _aiStreamingText.value = partial
+        }
+
+        if (latestReply.isNotBlank()) {
+          _aiMessages.update {
+            it + AiChatTurn(id = UUID.randomUUID().toString(), isUser = false, text = latestReply)
+          }
+        } else {
+          _aiMessages.update {
+            it + AiChatTurn(
+              id = UUID.randomUUID().toString(),
+              isUser = false,
+              text = "AI returned an empty response. Please try again.",
+              isError = true
+            )
+          }
+        }
+      } catch (e: TimeoutCancellationException) {
+        Log.e(VM_TAG, "AI Assistant timed out", e)
+        _aiMessages.update {
+          it + AiChatTurn(
+            id = UUID.randomUUID().toString(),
+            isUser = false,
+            text = "Request timed out. Check your internet connection and tap Retry.",
+            isError = true
+          )
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(VM_TAG, "AI Assistant failed", e)
+        _aiMessages.update {
+          it + AiChatTurn(
+            id = UUID.randomUUID().toString(),
+            isUser = false,
+            text = e.localizedMessage ?: "AI Assistant couldn't connect right now.",
+            isError = true
+          )
+        }
+      } finally {
+        _aiIsStreaming.value = false
+        _aiStreamingText.value = ""
+      }
+    }
+  }
+
+  fun retryLastAiMessage() {
+    val last = lastAiUserMessage ?: return
+    if (_aiIsStreaming.value) return
+    _aiMessages.update { list ->
+      list.dropLastWhile { it.isError || (it.isUser && it.text == last) }
+    }
+    sendAiMessage(last)
+  }
+
+  fun clearAiChat() {
+    aiJob?.cancel()
+    _aiIsStreaming.value = false
+    _aiStreamingText.value = ""
+    _aiMessages.value = emptyList()
+    lastAiUserMessage = null
+  }
+
+  private fun buildRealDeviceContextForAi(): String {
+    val s = uiState.value
+    val topLarge = s.largeFiles.take(5).joinToString("; ") {
+      "${it.name} (${FormatUtils.formatBytes(it.sizeBytes)})"
+    }.ifBlank { "None scanned" }
+    val topApps = s.installedApps
+      .filter { it.statsAvailable }
+      .sortedByDescending { it.totalMeasuredBytes ?: 0L }
+      .take(5)
+      .joinToString("; ") {
+        "${it.appName} (${FormatUtils.formatBytes(it.totalMeasuredBytes ?: 0L)}, cache ${FormatUtils.formatBytes(it.cacheBytes ?: 0L)})"
+      }.ifBlank { "App sizes not loaded yet" }
+
+    return """
+      User Name: ${s.settings.profileName.ifBlank { "Not set" }}
+      Device: ${s.settings.deviceLabel}
+      Total Internal Storage: ${FormatUtils.formatStorageBytes(s.totalStorageBytes)}
+      Used Storage: ${FormatUtils.formatStorageBytes(s.usedStorageBytes)}
+      Free Storage: ${FormatUtils.formatStorageBytes(s.freeStorageBytes)}
+      Last Deep Scan: ${s.latestSession?.let { FormatUtils.formatDateTime(it.completedAtMillis) } ?: "Not scanned yet"}
+      Total Scanned Files: ${s.indexedFiles.size}
+      Safe Temporary Junk: ${s.safeCandidates.size} files (${FormatUtils.formatBytes(s.safeCandidates.sumOf { it.sizeBytes })})
+      Blank & Broken Files: ${s.blankOrCorrupted.size} files
+      Old Screenshots: ${s.oldScreenshots.size} files (${FormatUtils.formatBytes(s.oldScreenshots.sumOf { it.sizeBytes })})
+      Old Downloads: ${s.oldDownloads.size} files (${FormatUtils.formatBytes(s.oldDownloads.sumOf { it.sizeBytes })})
+      Duplicates: ${s.duplicateGroups.size} groups (${FormatUtils.formatBytes(s.duplicateGroups.sumOf { it.wastedBytes })} reclaimable)
+      APK Installers: ${s.apkMetadata.size} files
+      Largest Files: $topLarge
+      Top Heavy Apps: $topApps
+    """.trimIndent()
+  }
+
+  // --- Local Account & Settings ---
+
+  fun saveLocalAccount(
+    name: String,
+    deviceLabel: String,
+    avatarId: Int,
+    storageGoalFreeGb: Int
+  ) {
+    viewModelScope.launch {
+      container.repository.saveLocalAccount(name, deviceLabel, avatarId, storageGoalFreeGb)
+      _statusBanner.value = "Local account saved on device"
+    }
+  }
+
+  fun clearLocalAccount() {
+    viewModelScope.launch {
+      container.repository.clearLocalAccount()
+      _statusBanner.value = "Local account reset"
     }
   }
 
@@ -721,8 +955,16 @@ private data class ActionBundle(
 
 private data class ExtrasBundle(
   val isDeleting: Boolean,
+  val progressPair: Pair<Int, Int>,
   val lastCleanupResult: CleanupExecutionResult?,
   val previewItem: IndexedFileItem?,
   val photoPickerItems: List<IndexedFileItem>,
   val photoPickerDuplicates: List<DuplicateGroup>
+)
+
+private data class AiBundle(
+  val messages: List<AiChatTurn>,
+  val isStreaming: Boolean,
+  val streamingText: String,
+  val banner: String?
 )

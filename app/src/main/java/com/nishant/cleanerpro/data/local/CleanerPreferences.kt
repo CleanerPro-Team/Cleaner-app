@@ -21,7 +21,11 @@ enum class AppThemeMode(val label: String) {
 }
 
 data class CleanerSettings(
-  val profileName: String = "My Phone",
+  val profileName: String = "",
+  val deviceLabel: String = "My Phone",
+  val avatarId: Int = 0,
+  val storageGoalFreeGb: Int = 10,
+  val isLocalAccountConfigured: Boolean = false,
   val themeMode: AppThemeMode = AppThemeMode.LIGHT,
   val hapticsEnabled: Boolean = true,
   val reduceMotion: Boolean = false,
@@ -38,6 +42,10 @@ data class CleanerSettings(
 class CleanerPreferences(private val context: Context) {
   private object Keys {
     val PROFILE_NAME = stringPreferencesKey("profile_name")
+    val DEVICE_LABEL = stringPreferencesKey("device_label")
+    val AVATAR_ID = intPreferencesKey("avatar_id")
+    val STORAGE_GOAL_FREE_GB = intPreferencesKey("storage_goal_free_gb")
+    val LOCAL_ACCOUNT_CONFIGURED = booleanPreferencesKey("local_account_configured")
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
     val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
@@ -54,7 +62,11 @@ class CleanerPreferences(private val context: Context) {
   val settingsFlow: Flow<CleanerSettings> = context.cleanerDataStore.data.map { prefs ->
     val modeName = prefs[Keys.THEME_MODE] ?: AppThemeMode.LIGHT.name
     CleanerSettings(
-      profileName = prefs[Keys.PROFILE_NAME]?.takeIf { it.isNotBlank() } ?: "My Phone",
+      profileName = prefs[Keys.PROFILE_NAME]?.trim().orEmpty(),
+      deviceLabel = prefs[Keys.DEVICE_LABEL]?.takeIf { it.isNotBlank() } ?: "My Phone",
+      avatarId = (prefs[Keys.AVATAR_ID] ?: 0).coerceIn(0, 5),
+      storageGoalFreeGb = (prefs[Keys.STORAGE_GOAL_FREE_GB] ?: 10).coerceIn(2, 64),
+      isLocalAccountConfigured = prefs[Keys.LOCAL_ACCOUNT_CONFIGURED] ?: false,
       themeMode = runCatching { AppThemeMode.valueOf(modeName) }.getOrDefault(AppThemeMode.LIGHT),
       hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
       reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false,
@@ -69,8 +81,37 @@ class CleanerPreferences(private val context: Context) {
     )
   }
 
+  suspend fun saveLocalAccount(
+    name: String,
+    deviceLabel: String,
+    avatarId: Int,
+    storageGoalFreeGb: Int
+  ) {
+    context.cleanerDataStore.edit { prefs ->
+      prefs[Keys.PROFILE_NAME] = name.trim()
+      prefs[Keys.DEVICE_LABEL] = deviceLabel.trim().ifBlank { "My Phone" }
+      prefs[Keys.AVATAR_ID] = avatarId.coerceIn(0, 5)
+      prefs[Keys.STORAGE_GOAL_FREE_GB] = storageGoalFreeGb.coerceIn(2, 64)
+      prefs[Keys.LOCAL_ACCOUNT_CONFIGURED] = name.trim().isNotEmpty()
+    }
+  }
+
+  suspend fun clearLocalAccount() {
+    context.cleanerDataStore.edit { prefs ->
+      prefs[Keys.PROFILE_NAME] = ""
+      prefs[Keys.DEVICE_LABEL] = "My Phone"
+      prefs[Keys.AVATAR_ID] = 0
+      prefs[Keys.STORAGE_GOAL_FREE_GB] = 10
+      prefs[Keys.LOCAL_ACCOUNT_CONFIGURED] = false
+    }
+  }
+
   suspend fun setProfileName(name: String) {
-    context.cleanerDataStore.edit { it[Keys.PROFILE_NAME] = name.trim().ifBlank { "My Phone" } }
+    context.cleanerDataStore.edit {
+      val trimmed = name.trim()
+      it[Keys.PROFILE_NAME] = trimmed
+      it[Keys.LOCAL_ACCOUNT_CONFIGURED] = trimmed.isNotEmpty()
+    }
   }
 
   suspend fun setThemeMode(mode: AppThemeMode) {

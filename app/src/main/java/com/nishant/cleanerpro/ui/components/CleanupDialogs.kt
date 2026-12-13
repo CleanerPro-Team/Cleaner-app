@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -318,7 +319,7 @@ fun CleanupVerificationDialog(
           horizontalArrangement = Arrangement.SpaceEvenly
         ) {
           MiniResultStat("Cleaned", "${result.deletedCount}")
-          MiniResultStat("Free Now", FormatUtils.formatBytes(result.storageFreeAfterBytes))
+          MiniResultStat("Free Now", FormatUtils.formatStorageBytes(result.storageFreeAfterBytes))
           if (result.skippedCount > 0 || result.failedCount > 0) {
             MiniResultStat("Kept", "${result.skippedCount + result.failedCount}")
           }
@@ -362,11 +363,35 @@ fun OriginalPreviewBottomSheet(
 ) {
   val glass = LocalGlassTokens.current
   val context = LocalContext.current
-  val isImage = item.category == FileCategory.IMAGES || item.category == FileCategory.SCREENSHOTS
+  val thumbKind = remember(item.uniqueKey) {
+    com.nishant.cleanerpro.engine.FileThumbnailResolver.detectKind(item)
+  }
   val previewModel = remember(item.uniqueKey) {
     val f = File(item.fullPathOrUri)
     if (f.exists() && f.canRead()) f else item.contentUri
   }
+  val specialBitmap by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(
+    initialValue = null,
+    key1 = item.uniqueKey,
+    key2 = thumbKind
+  ) {
+    value = if (
+      thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.VIDEO ||
+      thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.PDF ||
+      thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.APK
+    ) {
+      com.nishant.cleanerpro.engine.FileThumbnailResolver.loadSpecialThumbnail(context, item, 512)
+    } else {
+      null
+    }
+  }
+  val textSnippet by androidx.compose.runtime.produceState<String?>(
+    initialValue = null,
+    key1 = item.uniqueKey
+  ) {
+    value = com.nishant.cleanerpro.engine.FileThumbnailResolver.readTextPreviewSnippet(context, item)
+  }
+  var imageFailed by remember(item.uniqueKey) { mutableStateOf(false) }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -378,46 +403,88 @@ fun OriginalPreviewBottomSheet(
         .fillMaxWidth()
         .padding(horizontal = 20.dp, vertical = 8.dp)
     ) {
-      if (isImage && previewModel != null && item.sizeBytes > 0L) {
-        AsyncImage(
-          model = ImageRequest.Builder(context)
-            .data(previewModel)
-            .crossfade(true)
-            .build(),
-          contentDescription = item.name,
-          contentScale = ContentScale.Fit,
+      when {
+        thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.IMAGE && previewModel != null && !imageFailed -> {
+          AsyncImage(
+            model = ImageRequest.Builder(context)
+              .data(previewModel)
+              .crossfade(true)
+              .build(),
+            contentDescription = item.name,
+            contentScale = ContentScale.Fit,
+            onError = { imageFailed = true },
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 180.dp, max = 300.dp)
+              .clip(RoundedCornerShape(24.dp))
+              .background(glass.surfaceSoft)
+          )
+          Spacer(modifier = Modifier.height(14.dp))
+        }
+        (thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.VIDEO ||
+          thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.PDF) &&
+          specialBitmap != null && !specialBitmap!!.isRecycled -> {
+          val previewBmp = remember(specialBitmap) { specialBitmap!!.asImageBitmap() }
+          androidx.compose.foundation.Image(
+            bitmap = previewBmp,
+            contentDescription = item.name,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 180.dp, max = 280.dp)
+              .clip(RoundedCornerShape(24.dp))
+              .background(glass.surfaceSoft)
+          )
+          Spacer(modifier = Modifier.height(14.dp))
+        }
+        else -> {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+          ) {
+            FileThumbnailTile(item = item, size = 60.dp)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = item.name,
+                style = MaterialTheme.typography.titleLarge,
+                color = glass.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+              )
+              Text(
+                text = "${item.category.label} • ${FormatUtils.formatBytes(item.sizeBytes)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = glass.textSecondary
+              )
+            }
+          }
+          Spacer(modifier = Modifier.height(12.dp))
+        }
+      }
+
+      if (!textSnippet.isNullOrBlank()) {
+        Box(
           modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 180.dp, max = 320.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .heightIn(max = 140.dp)
+            .clip(RoundedCornerShape(16.dp))
             .background(glass.surfaceSoft)
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-      } else {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(12.dp)
         ) {
-          FileThumbnailTile(item = item, size = 60.dp)
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = item.name,
-              style = MaterialTheme.typography.titleLarge,
-              color = glass.textPrimary,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis
-            )
-            Text(
-              text = "${item.category.label} • ${FormatUtils.formatBytes(item.sizeBytes)}",
-              style = MaterialTheme.typography.bodySmall,
-              color = glass.textSecondary
-            )
-          }
+          Text(
+            text = textSnippet!!,
+            style = MaterialTheme.typography.bodySmall,
+            color = glass.textSecondary,
+            maxLines = 7,
+            overflow = TextOverflow.Ellipsis
+          )
         }
         Spacer(modifier = Modifier.height(12.dp))
       }
 
-      if (isImage) {
+      if (thumbKind == com.nishant.cleanerpro.engine.ThumbnailKind.IMAGE ||
+        (specialBitmap != null && thumbKind != com.nishant.cleanerpro.engine.ThumbnailKind.APK)
+      ) {
         Text(
           text = item.name,
           style = MaterialTheme.typography.titleMedium,

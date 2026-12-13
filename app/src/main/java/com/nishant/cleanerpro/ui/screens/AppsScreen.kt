@@ -19,23 +19,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +66,12 @@ import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private enum class AppSortMode(val label: String) {
+  TOTAL_SIZE("Largest"),
+  CACHE_SIZE("Most Cache"),
+  NAME("Name A–Z")
+}
+
 @Composable
 fun AppsScreen(
   state: CleanerUiState,
@@ -70,6 +86,23 @@ fun AppsScreen(
   val glass = LocalGlassTokens.current
   val haptics = state.settings.hapticsEnabled
   val reduceMotion = state.settings.reduceMotion
+
+  var searchQuery by rememberSaveable { mutableStateOf("") }
+  var sortMode by rememberSaveable { mutableStateOf(AppSortMode.TOTAL_SIZE) }
+
+  val filteredApps = remember(state.installedApps, searchQuery, sortMode) {
+    val q = searchQuery.trim().lowercase()
+    val filtered = if (q.isEmpty()) state.installedApps else {
+      state.installedApps.filter {
+        it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+      }
+    }
+    when (sortMode) {
+      AppSortMode.TOTAL_SIZE -> filtered.sortedByDescending { it.totalMeasuredBytes ?: 0L }
+      AppSortMode.CACHE_SIZE -> filtered.sortedByDescending { it.cacheBytes ?: 0L }
+      AppSortMode.NAME -> filtered.sortedBy { it.appName.lowercase() }
+    }
+  }
 
   LaunchedEffect(Unit) {
     onLoadApps()
@@ -106,6 +139,43 @@ fun AppsScreen(
           }
           IconButton(onClick = onLoadApps, modifier = Modifier.testTag("refresh_apps_button")) {
             Icon(Icons.Outlined.Refresh, contentDescription = "Refresh apps", tint = glass.textPrimary)
+          }
+        }
+      }
+
+      item {
+        OutlinedTextField(
+          value = searchQuery,
+          onValueChange = { searchQuery = it },
+          placeholder = { Text("Search installed apps…") },
+          leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = glass.textSecondary) },
+          trailingIcon = {
+            if (searchQuery.isNotEmpty()) {
+              IconButton(onClick = { searchQuery = "" }) {
+                Icon(Icons.Outlined.Close, contentDescription = "Clear search", tint = glass.textSecondary)
+              }
+            }
+          },
+          singleLine = true,
+          shape = RoundedCornerShape(22.dp),
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = glass.glassCard,
+            unfocusedContainerColor = glass.glassCard,
+            focusedBorderColor = glass.accentBlue,
+            unfocusedBorderColor = glass.hairline
+          ),
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
+
+      item {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(AppSortMode.entries) { mode ->
+            FilterChip(
+              selected = sortMode == mode,
+              onClick = { sortMode = mode },
+              label = { Text(mode.label) }
+            )
           }
         }
       }
@@ -175,13 +245,13 @@ fun AppsScreen(
 
       if (state.appsLoading) {
         items(5) { SkeletonGlassRow() }
-      } else if (state.installedApps.isEmpty()) {
+      } else if (filteredApps.isEmpty()) {
         item {
           GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
               Icon(Icons.Outlined.Apps, contentDescription = null, tint = glass.accentBlue)
               Text(
-                text = "No apps visible under current filter.",
+                text = if (searchQuery.isNotBlank()) "No apps matching \"$searchQuery\"." else "No apps visible under current filter.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = glass.textSecondary
               )
@@ -189,7 +259,7 @@ fun AppsScreen(
           }
         }
       } else {
-        items(state.installedApps, key = { it.packageName }) { app ->
+        items(filteredApps, key = { it.packageName }) { app ->
           AppRowCard(
             app = app,
             haptics = haptics,

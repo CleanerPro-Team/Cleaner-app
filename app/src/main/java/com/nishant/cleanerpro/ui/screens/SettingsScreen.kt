@@ -1,5 +1,8 @@
 package com.nishant.cleanerpro.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,10 +13,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -22,7 +28,6 @@ import androidx.compose.material.icons.outlined.FolderDelete
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -35,11 +40,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,7 +62,8 @@ import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
 fun SettingsScreen(
   state: CleanerUiState,
   isExpandedWidth: Boolean,
-  onSetProfileName: (String) -> Unit,
+  onSaveLocalAccount: (name: String, deviceLabel: String, avatarId: Int, goalFreeGb: Int) -> Unit,
+  onClearLocalAccount: () -> Unit,
   onSetThemeMode: (AppThemeMode) -> Unit,
   onSetHapticsEnabled: (Boolean) -> Unit,
   onSetReduceMotion: (Boolean) -> Unit,
@@ -76,7 +85,7 @@ fun SettingsScreen(
   val haptics = state.settings.hapticsEnabled
   val reduceMotion = state.settings.reduceMotion
 
-  var showEditNameDialog by remember { mutableStateOf(false) }
+  var showAccountDialog by remember { mutableStateOf(false) }
   var confirmClearHistory by remember { mutableStateOf(false) }
 
   Box(
@@ -97,42 +106,65 @@ fun SettingsScreen(
           color = glass.textPrimary
         )
         Text(
-          text = "Customize theme, profile, cleaning alerts & privacy",
+          text = "Local account, theme, cleaning alerts & privacy",
           style = MaterialTheme.typography.bodyMedium,
           color = glass.textSecondary
         )
       }
 
-      // Profile Customization
+      // Local Account Setup Card (No Gmail / No email required)
       item {
+        val hasName = state.settings.profileName.isNotBlank()
         GlassCard(
           elevated = true,
           hapticsEnabled = haptics,
           reduceMotion = reduceMotion,
-          onClick = { showEditNameDialog = true },
-          modifier = Modifier.fillMaxWidth()
+          onClick = { showAccountDialog = true },
+          modifier = Modifier.fillMaxWidth().testTag("local_account_card")
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
           ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-              Icon(Icons.Outlined.Person, contentDescription = null, tint = glass.accentBlue)
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              LocalAccountAvatar(
+                name = state.settings.profileName,
+                avatarId = state.settings.avatarId,
+                size = 52.dp
+              )
               Column {
                 Text(
-                  text = "Profile Name",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = glass.textSecondary
-                )
-                Text(
-                  text = state.settings.profileName,
+                  text = if (hasName) state.settings.profileName else "Set Up Local Account",
                   style = MaterialTheme.typography.titleMedium,
                   color = glass.textPrimary
                 )
+                Text(
+                  text = "${state.settings.deviceLabel} • Goal: ${state.settings.storageGoalFreeGb} GB free",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = glass.textSecondary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Box(
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(glass.accentMint.copy(alpha = 0.14f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                  Text(
+                    text = "No Gmail • Saved on device",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glass.accentMint,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                }
               }
             }
-            Icon(Icons.Outlined.Edit, contentDescription = "Edit profile name", tint = glass.accentBlue)
+            Icon(Icons.Outlined.Edit, contentDescription = "Edit local account", tint = glass.accentBlue)
           }
         }
       }
@@ -350,7 +382,7 @@ fun SettingsScreen(
           }
           Spacer(modifier = Modifier.height(6.dp))
           Text(
-            text = "Cleaner Pro works 100% offline on your phone. Nothing leaves your device. Space freed so far: ${FormatUtils.formatBytes(state.cleanupHistory.sumOf { it.reclaimedExpectedBytes })}.",
+            text = "File scanning & cleaning happen directly on your phone. Space freed so far: ${FormatUtils.formatBytes(state.cleanupHistory.sumOf { it.reclaimedExpectedBytes })}.",
             style = MaterialTheme.typography.bodySmall,
             color = glass.textSecondary
           )
@@ -381,31 +413,86 @@ fun SettingsScreen(
     }
   }
 
-  if (showEditNameDialog) {
+  if (showAccountDialog) {
     var draftName by remember(state.settings.profileName) { mutableStateOf(state.settings.profileName) }
+    var draftDevice by remember(state.settings.deviceLabel) { mutableStateOf(state.settings.deviceLabel) }
+    var draftAvatar by remember(state.settings.avatarId) { mutableIntStateOf(state.settings.avatarId) }
+    var draftGoal by remember(state.settings.storageGoalFreeGb) { mutableIntStateOf(state.settings.storageGoalFreeGb) }
+
     AlertDialog(
-      onDismissRequest = { showEditNameDialog = false },
+      onDismissRequest = { showAccountDialog = false },
       containerColor = glass.surfaceWhite,
-      title = { Text("Profile Name") },
+      title = { Text("Local Account Setup") },
       text = {
-        OutlinedTextField(
-          value = draftName,
-          onValueChange = { if (it.length <= 28) draftName = it },
-          label = { Text("Device or your name") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth()
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text = "Saved locally on this device. No Gmail or email needed.",
+            style = MaterialTheme.typography.bodySmall,
+            color = glass.accentMint
+          )
+          OutlinedTextField(
+            value = draftName,
+            onValueChange = { if (it.length <= 28) draftName = it },
+            label = { Text("Your Name") },
+            placeholder = { Text("e.g., Nishant") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+          OutlinedTextField(
+            value = draftDevice,
+            onValueChange = { if (it.length <= 28) draftDevice = it },
+            label = { Text("Device Label") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+          Text(text = "Badge Color", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AvatarPalette.forEachIndexed { idx, pair ->
+              Box(
+                modifier = Modifier
+                  .size(32.dp)
+                  .clip(CircleShape)
+                  .background(Brush.linearGradient(listOf(pair.first, pair.second)))
+                  .then(
+                    if (draftAvatar == idx) Modifier.border(2.5.dp, glass.textPrimary, CircleShape)
+                    else Modifier
+                  )
+                  .clickable { draftAvatar = idx }
+              )
+            }
+          }
+          Text(text = "Free Space Goal (${draftGoal} GB)", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(listOf(5, 10, 15, 20)) { gb ->
+              FilterChip(
+                selected = draftGoal == gb,
+                onClick = { draftGoal = gb },
+                label = { Text("${gb} GB") }
+              )
+            }
+          }
+        }
       },
       confirmButton = {
         TextButton(
           onClick = {
-            onSetProfileName(draftName)
-            showEditNameDialog = false
+            onSaveLocalAccount(draftName, draftDevice, draftAvatar, draftGoal)
+            showAccountDialog = false
           }
         ) { Text("Save") }
       },
       dismissButton = {
-        TextButton(onClick = { showEditNameDialog = false }) { Text("Cancel") }
+        Row {
+          if (state.settings.isLocalAccountConfigured) {
+            TextButton(
+              onClick = {
+                onClearLocalAccount()
+                showAccountDialog = false
+              }
+            ) { Text("Reset", color = glass.dangerRed) }
+          }
+          TextButton(onClick = { showAccountDialog = false }) { Text("Cancel") }
+        }
       }
     )
   }

@@ -123,8 +123,10 @@ class CleanupExecutorAndRoomTest {
     assertEquals(0, result.failedCount)
     assertFalse(safeFile.exists())
     assertTrue(protectedFile.exists())
-    assertEquals(DeletionStatus.DELETED, result.outcomes[0].status)
-    assertEquals(DeletionStatus.SKIPPED, result.outcomes[1].status)
+    val safeOutcome = result.outcomes.first { it.item.uniqueKey == safeItem.uniqueKey }
+    val protectedOutcome = result.outcomes.first { it.item.uniqueKey == protectedItem.uniqueKey }
+    assertEquals(DeletionStatus.DELETED, safeOutcome.status)
+    assertEquals(DeletionStatus.SKIPPED, protectedOutcome.status)
 
     val remaining = repo.indexedFiles.first()
     assertEquals(1, remaining.size)

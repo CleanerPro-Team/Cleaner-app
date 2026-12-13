@@ -70,6 +70,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -401,7 +402,7 @@ fun AnimatedStorageRing(
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
       Text(
-        text = FormatUtils.formatBytes(freeBytes),
+        text = FormatUtils.formatStorageBytes(freeBytes),
         style = MaterialTheme.typography.headlineMedium,
         color = glass.textPrimary,
         fontWeight = FontWeight.Bold
@@ -558,12 +559,12 @@ fun FileThumbnailTile(
 ) {
   val glass = LocalGlassTokens.current
   val context = LocalContext.current
-  val isVisualMedia = item.category == FileCategory.IMAGES ||
-    item.category == FileCategory.VIDEOS ||
-    item.category == FileCategory.SCREENSHOTS
+  val kind = remember(item.uniqueKey) {
+    com.nishant.cleanerpro.engine.FileThumbnailResolver.detectKind(item)
+  }
 
-  val previewModel = remember(item.uniqueKey) {
-    if (isVisualMedia && item.sizeBytes > 0L) {
+  val imageModel = remember(item.uniqueKey, kind) {
+    if (kind == com.nishant.cleanerpro.engine.ThumbnailKind.IMAGE) {
       val f = File(item.fullPathOrUri)
       if (f.exists() && f.canRead()) f else item.contentUri
     } else {
@@ -571,8 +572,34 @@ fun FileThumbnailTile(
     }
   }
 
+  val specialThumb by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(
+    initialValue = null,
+    key1 = item.uniqueKey,
+    key2 = kind
+  ) {
+    value = if (
+      kind == com.nishant.cleanerpro.engine.ThumbnailKind.VIDEO ||
+      kind == com.nishant.cleanerpro.engine.ThumbnailKind.APK ||
+      kind == com.nishant.cleanerpro.engine.ThumbnailKind.PDF
+    ) {
+      com.nishant.cleanerpro.engine.FileThumbnailResolver.loadSpecialThumbnail(context, item, 256)
+    } else {
+      null
+    }
+  }
+
+  val imageFailed = remember(item.uniqueKey) { androidx.compose.runtime.mutableStateOf(false) }
+
   val shape = RoundedCornerShape(16.dp)
   val (bgTint, iconTint, iconVector) = categoryTileAppearance(item.category, glass)
+  val extBadge = remember(item.uniqueKey) {
+    when {
+      item.isDirectory -> "DIR"
+      item.sizeBytes == 0L -> "0 B"
+      item.extension.isNotBlank() -> item.extension.uppercase().take(4)
+      else -> null
+    }
+  }
 
   Box(
     modifier = Modifier
@@ -583,24 +610,67 @@ fun FileThumbnailTile(
       .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
     contentAlignment = Alignment.Center
   ) {
-    if (previewModel != null) {
-      AsyncImage(
-        model = ImageRequest.Builder(context)
-          .data(previewModel)
-          .size(256)
-          .crossfade(true)
-          .build(),
-        contentDescription = item.name,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize()
-      )
-    } else {
-      Icon(
-        imageVector = iconVector,
-        contentDescription = item.category.label,
-        tint = iconTint,
-        modifier = Modifier.size(size * 0.48f)
-      )
+    when {
+      imageModel != null && !imageFailed.value -> {
+        AsyncImage(
+          model = ImageRequest.Builder(context)
+            .data(imageModel)
+            .size(256)
+            .crossfade(true)
+            .build(),
+          contentDescription = item.name,
+          contentScale = ContentScale.Crop,
+          onError = { imageFailed.value = true },
+          modifier = Modifier.fillMaxSize()
+        )
+      }
+      specialThumb != null && !specialThumb!!.isRecycled -> {
+        val thumbImageBitmap = remember(specialThumb) { specialThumb!!.asImageBitmap() }
+        androidx.compose.foundation.Image(
+          bitmap = thumbImageBitmap,
+          contentDescription = item.name,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize()
+        )
+        if (kind == com.nishant.cleanerpro.engine.ThumbnailKind.VIDEO) {
+          Box(
+            modifier = Modifier
+              .size(20.dp)
+              .clip(CircleShape)
+              .background(Color(0xAA111114)),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.VideoFile,
+              contentDescription = "Video",
+              tint = Color.White,
+              modifier = Modifier.size(12.dp)
+            )
+          }
+        }
+      }
+      else -> {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center
+        ) {
+          Icon(
+            imageVector = iconVector,
+            contentDescription = item.category.label,
+            tint = iconTint,
+            modifier = Modifier.size(size * 0.44f)
+          )
+          if (extBadge != null && size >= 44.dp) {
+            Text(
+              text = extBadge,
+              style = MaterialTheme.typography.labelSmall,
+              color = iconTint,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1
+            )
+          }
+        }
+      }
     }
   }
 }

@@ -77,11 +77,11 @@ object NotificationHelper {
     ensureChannel(context)
 
     val inspector = StorageVolumeInspector(context)
-    val volumes = inspector.inspectVolumes()
-    val total = volumes.sumOf { it.totalBytes }
-    val free = volumes.sumOf { it.freeBytes }
-    val freeText = FormatUtils.formatBytes(free)
-    val totalText = FormatUtils.formatBytes(total)
+    val primary = inspector.primaryVolume()
+    val total = primary?.totalBytes ?: 0L
+    val free = primary?.freeBytes ?: 0L
+    val freeText = FormatUtils.formatStorageBytes(free)
+    val totalText = FormatUtils.formatStorageBytes(total)
     val usedPct = if (total > 0L) (((total - free).toDouble() / total.toDouble()) * 100.0).toInt() else 0
 
     val launchIntent = Intent(context, MainActivity::class.java).apply {

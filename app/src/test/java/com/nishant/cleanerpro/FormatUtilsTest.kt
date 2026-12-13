@@ -16,6 +16,13 @@ class FormatUtilsTest {
   }
 
   @Test
+  fun `formats device storage using decimal SI matching phone variant`() {
+    assertEquals("64 GB", FormatUtils.formatStorageBytes(64_000_000_000L))
+    assertEquals("128 GB", FormatUtils.formatStorageBytes(128_000_000_000L))
+    assertEquals("18.4 GB", FormatUtils.formatStorageBytes(18_400_000_000L))
+  }
+
+  @Test
   fun `computes relative age days without negative values`() {
     val now = 1_750_000_000_000L
     val tenDaysAgo = now - 10L * 86_400_000L

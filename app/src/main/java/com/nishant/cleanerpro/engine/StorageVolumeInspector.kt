@@ -13,16 +13,24 @@ class StorageVolumeInspector(private val context: Context) {
 
   fun inspectVolumes(): List<StorageVolumeInfo> {
     val results = mutableListOf<StorageVolumeInfo>()
+    val seenIds = HashSet<String>()
+    var primarySignature: Pair<Long, Long>? = null
     val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && storageManager != null) {
       val statsManager =
         context.getSystemService(Context.STORAGE_STATS_SERVICE) as? StorageStatsManager
-      val volumes = storageManager.storageVolumes
+      // Sort primary first so clone/work-profile volumes are cleanly deduplicated against it
+      val volumes = storageManager.storageVolumes.sortedByDescending { it.isPrimary }
 
       for (volume in volumes) {
+        // Ignore secondary emulated/work/dual-app clones sharing internal /data storage
+        if (!volume.isPrimary && !volume.isRemovable) {
+          continue
+        }
+
         val label = volume.getDescription(context)?.takeIf { it.isNotBlank() }
-          ?: if (volume.isPrimary) "Internal Shared Storage" else "External Volume"
+          ?: if (volume.isPrimary) "Internal Shared Storage" else "SD / External Storage"
         val volumePath = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
           volume.directory?.absolutePath
         } else if (volume.isPrimary) {
@@ -65,10 +73,20 @@ class StorageVolumeInspector(private val context: Context) {
         }
 
         if (totalBytes > 0L) {
+          val normalizedId = if (volume.isPrimary) "primary" else (volume.uuid ?: volumePath ?: label)
+          if (!seenIds.add(normalizedId)) continue
+
+          val sig = totalBytes to freeBytes
+          if (volume.isPrimary) {
+            primarySignature = sig
+          } else if (primarySignature == sig) {
+            continue
+          }
+
           val usedBytes = (totalBytes - freeBytes).coerceAtLeast(0L)
           results.add(
             StorageVolumeInfo(
-              id = volume.uuid ?: if (volume.isPrimary) "primary" else label,
+              id = normalizedId,
               label = label,
               path = volumePath,
               isPrimary = volume.isPrimary,
@@ -83,13 +101,14 @@ class StorageVolumeInspector(private val context: Context) {
       }
     }
 
-    if (results.isEmpty()) {
+    if (results.none { it.isPrimary }) {
       try {
         val dataDir = Environment.getDataDirectory()
         val statFs = StatFs(dataDir.absolutePath)
         val total = statFs.totalBytes
         val free = statFs.availableBytes
         results.add(
+          0,
           StorageVolumeInfo(
             id = "primary",
             label = "Internal Storage",
@@ -110,18 +129,20 @@ class StorageVolumeInspector(private val context: Context) {
     return results
   }
 
-  fun primaryFreeBytes(): Long =
-    inspectVolumes().firstOrNull { it.isPrimary }?.freeBytes ?: 0L
+  fun primaryVolume(): StorageVolumeInfo? =
+    inspectVolumes().let { list -> list.firstOrNull { it.isPrimary } ?: list.firstOrNull() }
+
+  fun primaryFreeBytes(): Long = primaryVolume()?.freeBytes ?: 0L
 
   private fun parseVolumeUuid(uuidStr: String?, isPrimary: Boolean): UUID? {
-    if (isPrimary && uuidStr.isNullOrBlank()) {
+    if (isPrimary) {
       return StorageManager.UUID_DEFAULT
     }
     if (uuidStr.isNullOrBlank()) return null
     return try {
       UUID.fromString(uuidStr)
     } catch (_: IllegalArgumentException) {
-      if (isPrimary) StorageManager.UUID_DEFAULT else null
+      null
     }
   }
 }

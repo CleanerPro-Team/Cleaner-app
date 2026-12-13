@@ -16,22 +16,30 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,10 +49,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nishant.cleanerpro.domain.model.ApkMetadata
 import com.nishant.cleanerpro.domain.model.DuplicateGroup
+import com.nishant.cleanerpro.domain.model.FileCategory
 import com.nishant.cleanerpro.domain.model.IndexedFileItem
+import com.nishant.cleanerpro.domain.model.RiskClassification
 import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.ui.CleanerUiState
-import com.nishant.cleanerpro.ui.LargeFileSort
 import com.nishant.cleanerpro.ui.components.FileThumbnailTile
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
@@ -53,6 +62,7 @@ import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
 
 enum class CleanCategoryFilter(val key: String, val label: String) {
   TOP_PICKS("TOP_PICKS", "Top Picks"),
+  ALL("ALL", "All Files"),
   TEMP_CACHE("TEMP_CACHE", "Temp & Cache"),
   DUPLICATES("DUPLICATES", "Duplicates"),
   SCREENSHOTS("SCREENSHOTS", "Old Screenshots"),
@@ -60,6 +70,32 @@ enum class CleanCategoryFilter(val key: String, val label: String) {
   LARGE_FILES("LARGE_FILES", "Large Files"),
   OLD_DOWNLOADS("OLD_DOWNLOADS", "Old Downloads"),
   APKS("APKS", "APK Files")
+}
+
+enum class CleanSortOrder(val label: String) {
+  RECOMMENDED("Best to Clean"),
+  SIZE_DESC("Largest"),
+  SIZE_ASC("Smallest"),
+  DATE_DESC("Newest"),
+  DATE_ASC("Oldest"),
+  NAME_ASC("Name A–Z")
+}
+
+enum class CleanRiskFilter(val label: String) {
+  ALL("All Risk"),
+  SAFE_ONLY("Safe Only"),
+  REVIEW_ONLY("Review"),
+  PROTECTED_ONLY("Protected")
+}
+
+enum class CleanMediaTypeFilter(val label: String) {
+  ALL("All Types"),
+  IMAGES("Images"),
+  VIDEOS("Videos"),
+  AUDIO("Audio"),
+  DOCS("Documents"),
+  ARCHIVES("Archives"),
+  CACHE_TEMP("Temp/Empty")
 }
 
 @Composable
@@ -71,6 +107,7 @@ fun CleanScreen(
   onToggleSelect: (String) -> Unit,
   onSelectItems: (List<IndexedFileItem>) -> Unit,
   onSelectAllSafe: () -> Unit,
+  onQuickCleanSafe: () -> Unit,
   onSelectDuplicateExtras: (DuplicateGroup) -> Unit,
   onSelectAllDuplicateExtras: () -> Unit,
   onClearSelection: () -> Unit,
@@ -85,29 +122,102 @@ fun CleanScreen(
   val activeFilter = remember(activeCategoryKey) {
     CleanCategoryFilter.entries.firstOrNull { it.key == activeCategoryKey } ?: CleanCategoryFilter.TOP_PICKS
   }
-  var largeSort by remember { mutableStateOf(LargeFileSort.SIZE_DESC) }
+
+  var searchQuery by rememberSaveable { mutableStateOf("") }
+  var showAdvancedFilters by rememberSaveable { mutableStateOf(false) }
+  var riskFilter by rememberSaveable { mutableStateOf(CleanRiskFilter.ALL) }
+  var typeFilter by rememberSaveable { mutableStateOf(CleanMediaTypeFilter.ALL) }
+  var sortOrder by rememberSaveable { mutableStateOf(CleanSortOrder.RECOMMENDED) }
+
+  val normalizedQuery = remember(searchQuery) { searchQuery.trim().lowercase() }
 
   val filteredFiles = remember(
     state.indexedFiles,
     activeFilter,
     state.settings.largeFileThresholdBytes,
-    largeSort
+    normalizedQuery,
+    riskFilter,
+    typeFilter,
+    sortOrder
   ) {
-    when (activeFilter) {
+    val categoryBase = when (activeFilter) {
       CleanCategoryFilter.TOP_PICKS -> state.topPriorityPicks
+      CleanCategoryFilter.ALL -> state.indexedFiles
       CleanCategoryFilter.TEMP_CACHE -> state.tempAndEmpty
       CleanCategoryFilter.SCREENSHOTS -> state.oldScreenshots
       CleanCategoryFilter.BLANK -> state.blankOrCorrupted
       CleanCategoryFilter.OLD_DOWNLOADS -> state.oldDownloads
-      CleanCategoryFilter.LARGE_FILES -> {
-        val base = state.largeFiles
-        when (largeSort) {
-          LargeFileSort.SIZE_DESC -> base.sortedByDescending { it.sizeBytes }
-          LargeFileSort.DATE_DESC -> base.sortedByDescending { it.modifiedAtMillis }
-          LargeFileSort.NAME_ASC -> base.sortedBy { it.name.lowercase() }
-        }
-      }
+      CleanCategoryFilter.LARGE_FILES -> state.largeFiles
       CleanCategoryFilter.DUPLICATES, CleanCategoryFilter.APKS -> emptyList()
+    }
+
+    val searched = categoryBase.filter { item ->
+      val matchesQuery = if (normalizedQuery.isEmpty()) {
+        true
+      } else {
+        item.name.lowercase().contains(normalizedQuery) ||
+          item.extension.lowercase().contains(normalizedQuery) ||
+          item.parentPath.lowercase().contains(normalizedQuery) ||
+          item.riskReason.lowercase().contains(normalizedQuery)
+      }
+      val matchesRisk = when (riskFilter) {
+        CleanRiskFilter.ALL -> true
+        CleanRiskFilter.SAFE_ONLY -> item.riskClassification == RiskClassification.SAFE_CANDIDATE
+        CleanRiskFilter.REVIEW_ONLY -> item.riskClassification == RiskClassification.REVIEW_REQUIRED
+        CleanRiskFilter.PROTECTED_ONLY -> item.riskClassification == RiskClassification.PROTECTED
+      }
+      val matchesType = when (typeFilter) {
+        CleanMediaTypeFilter.ALL -> true
+        CleanMediaTypeFilter.IMAGES -> item.category == FileCategory.IMAGES || item.category == FileCategory.SCREENSHOTS
+        CleanMediaTypeFilter.VIDEOS -> item.category == FileCategory.VIDEOS
+        CleanMediaTypeFilter.AUDIO -> item.category == FileCategory.AUDIO
+        CleanMediaTypeFilter.DOCS -> item.category == FileCategory.DOCUMENTS
+        CleanMediaTypeFilter.ARCHIVES -> item.category == FileCategory.ARCHIVES
+        CleanMediaTypeFilter.CACHE_TEMP ->
+          item.category == FileCategory.TEMP_CACHE ||
+            item.category == FileCategory.EMPTY_DIRS ||
+            item.category == FileCategory.BLANK_CORRUPTED
+      }
+      matchesQuery && matchesRisk && matchesType
+    }
+
+    when (sortOrder) {
+      CleanSortOrder.RECOMMENDED -> searched.sortedWith(
+        compareByDescending<IndexedFileItem> { it.cleanupScore }.thenByDescending { it.sizeBytes }
+      )
+      CleanSortOrder.SIZE_DESC -> searched.sortedByDescending { it.sizeBytes }
+      CleanSortOrder.SIZE_ASC -> searched.sortedBy { it.sizeBytes }
+      CleanSortOrder.DATE_DESC -> searched.sortedByDescending { it.modifiedAtMillis }
+      CleanSortOrder.DATE_ASC -> searched.sortedBy { it.modifiedAtMillis }
+      CleanSortOrder.NAME_ASC -> searched.sortedBy { it.name.lowercase() }
+    }
+  }
+
+  val filteredDuplicateGroups = remember(state.duplicateGroups, normalizedQuery) {
+    if (normalizedQuery.isEmpty()) state.duplicateGroups
+    else state.duplicateGroups.filter { group ->
+      group.items.any {
+        it.name.lowercase().contains(normalizedQuery) ||
+          it.parentPath.lowercase().contains(normalizedQuery)
+      }
+    }
+  }
+
+  val filteredApks = remember(state.apkMetadata, normalizedQuery, sortOrder) {
+    val base = if (normalizedQuery.isEmpty()) {
+      state.apkMetadata
+    } else {
+      state.apkMetadata.filter { apk ->
+        (apk.appLabel?.lowercase()?.contains(normalizedQuery) == true) ||
+          apk.fileItem.name.lowercase().contains(normalizedQuery) ||
+          apk.fileItem.parentPath.lowercase().contains(normalizedQuery)
+      }
+    }
+    when (sortOrder) {
+      CleanSortOrder.SIZE_DESC -> base.sortedByDescending { it.fileItem.sizeBytes }
+      CleanSortOrder.SIZE_ASC -> base.sortedBy { it.fileItem.sizeBytes }
+      CleanSortOrder.NAME_ASC -> base.sortedBy { (it.appLabel ?: it.fileItem.name).lowercase() }
+      else -> base
     }
   }
 
@@ -129,18 +239,69 @@ fun CleanScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         item {
-          Text(
-            text = "Smart Clean",
-            style = MaterialTheme.typography.headlineMedium,
-            color = glass.textPrimary
-          )
-          Text(
-            text = "Tap any thumbnail to preview original file before removing",
-            style = MaterialTheme.typography.bodyMedium,
-            color = glass.textSecondary
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Smart Clean",
+                style = MaterialTheme.typography.headlineMedium,
+                color = glass.textPrimary
+              )
+              Text(
+                text = "Search, filter & tap any thumbnail to preview",
+                style = MaterialTheme.typography.bodyMedium,
+                color = glass.textSecondary
+              )
+            }
+            IconButton(
+              onClick = { showAdvancedFilters = !showAdvancedFilters },
+              modifier = Modifier.testTag("toggle_filters_button")
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Tune,
+                contentDescription = "Filter and sort options",
+                tint = if (showAdvancedFilters || riskFilter != CleanRiskFilter.ALL || typeFilter != CleanMediaTypeFilter.ALL) {
+                  glass.accentBlue
+                } else {
+                  glass.textPrimary
+                }
+              )
+            }
+          }
+        }
+
+        // Search Bar
+        item {
+          OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search file name, folder, extension (.pdf, .mp4)…") },
+            leadingIcon = {
+              Icon(Icons.Outlined.Search, contentDescription = "Search files", tint = glass.textSecondary)
+            },
+            trailingIcon = {
+              if (searchQuery.isNotEmpty()) {
+                IconButton(onClick = { searchQuery = "" }) {
+                  Icon(Icons.Outlined.Close, contentDescription = "Clear search", tint = glass.textSecondary)
+                }
+              }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(22.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedContainerColor = glass.glassCard,
+              unfocusedContainerColor = glass.glassCard,
+              focusedBorderColor = glass.accentBlue,
+              unfocusedBorderColor = glass.hairline
+            ),
+            modifier = Modifier.fillMaxWidth().testTag("clean_search_input")
           )
         }
 
+        // Category Pills
         item {
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(CleanCategoryFilter.entries) { filter ->
@@ -154,42 +315,120 @@ fun CleanScreen(
           }
         }
 
-        // Context Banner for active category
+        // Expandable Filter & Sort Controls
+        if (showAdvancedFilters) {
+          item {
+            GlassCard(
+              hapticsEnabled = haptics,
+              reduceMotion = reduceMotion,
+              contentPadding = PaddingValues(14.dp),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Text(
+                text = "Safety & Risk",
+                style = MaterialTheme.typography.labelLarge,
+                color = glass.textPrimary
+              )
+              Spacer(modifier = Modifier.height(6.dp))
+              LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(CleanRiskFilter.entries) { rf ->
+                  FilterChip(
+                    selected = riskFilter == rf,
+                    onClick = { riskFilter = rf },
+                    label = { Text(rf.label) }
+                  )
+                }
+              }
+              Spacer(modifier = Modifier.height(10.dp))
+              Text(
+                text = "File Type",
+                style = MaterialTheme.typography.labelLarge,
+                color = glass.textPrimary
+              )
+              Spacer(modifier = Modifier.height(6.dp))
+              LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(CleanMediaTypeFilter.entries) { tf ->
+                  FilterChip(
+                    selected = typeFilter == tf,
+                    onClick = { typeFilter = tf },
+                    label = { Text(tf.label) }
+                  )
+                }
+              }
+              Spacer(modifier = Modifier.height(10.dp))
+              Text(
+                text = "Sort By",
+                style = MaterialTheme.typography.labelLarge,
+                color = glass.textPrimary
+              )
+              Spacer(modifier = Modifier.height(6.dp))
+              LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(CleanSortOrder.entries) { so ->
+                  FilterChip(
+                    selected = sortOrder == so,
+                    onClick = { sortOrder = so },
+                    label = { Text(so.label) }
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        // Context Banner for active category + 1-Tap Quick Clean
         when (activeFilter) {
-          CleanCategoryFilter.TOP_PICKS -> {
-            if (state.safeCandidates.isNotEmpty() || state.topPriorityPicks.isNotEmpty()) {
+          CleanCategoryFilter.TOP_PICKS, CleanCategoryFilter.TEMP_CACHE -> {
+            if (state.safeCandidates.isNotEmpty()) {
+              val safeTotal = state.safeCandidates.sumOf { it.sizeBytes }
               item {
                 GlassCard(
+                  elevated = true,
                   hapticsEnabled = haptics,
                   reduceMotion = reduceMotion,
                   modifier = Modifier.fillMaxWidth()
                 ) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                  ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                      Text(
-                        text = "${state.safeCandidates.size} safe clutter files",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = glass.textPrimary
-                      )
-                      Text(
-                        text = "${FormatUtils.formatBytes(state.safeCandidates.sumOf { it.sizeBytes })} ready to clear safely",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = glass.accentMint,
-                        fontWeight = FontWeight.SemiBold
+                  Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
+                    ) {
+                      Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                          text = "${state.safeCandidates.size} safe temporary files",
+                          style = MaterialTheme.typography.titleMedium,
+                          color = glass.textPrimary
+                        )
+                        Text(
+                          text = "${FormatUtils.formatBytes(safeTotal)} ready to remove instantly",
+                          style = MaterialTheme.typography.bodySmall,
+                          color = glass.accentMint,
+                          fontWeight = FontWeight.SemiBold
+                        )
+                      }
+                      GlassActionButton(
+                        text = "Select Safe",
+                        icon = Icons.Outlined.CheckCircle,
+                        isPrimary = false,
+                        hapticsEnabled = haptics,
+                        reduceMotion = reduceMotion,
+                        onClick = onSelectAllSafe,
+                        modifier = Modifier.testTag("select_safe_button")
                       )
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
                     GlassActionButton(
-                      text = "Select Safe",
-                      icon = Icons.Outlined.CheckCircle,
-                      isPrimary = false,
+                      text = if (state.isDeleting) {
+                        "Cleaning ${state.cleanupProcessedCount}/${state.cleanupTotalCount}…"
+                      } else {
+                        "1-Tap Quick Clean (${FormatUtils.formatBytes(safeTotal)})"
+                      },
+                      icon = Icons.Outlined.Bolt,
+                      enabled = !state.isDeleting,
                       hapticsEnabled = haptics,
                       reduceMotion = reduceMotion,
-                      onClick = onSelectAllSafe,
-                      modifier = Modifier.testTag("select_safe_button")
+                      onClick = onQuickCleanSafe,
+                      modifier = Modifier.fillMaxWidth().testTag("quick_clean_safe_button")
                     )
                   }
                 }
@@ -215,7 +454,7 @@ fun CleanScreen(
                       color = glass.textPrimary
                     )
                     Text(
-                      text = "Pick photos with Android Photo Picker to find exact copies without extra permissions.",
+                      text = "Pick photos with Android Photo Picker to find exact copies.",
                       style = MaterialTheme.typography.bodySmall,
                       color = glass.textSecondary
                     )
@@ -229,7 +468,7 @@ fun CleanScreen(
                     onClick = onLaunchPhotoPicker
                   )
                 }
-                if (state.duplicateGroups.isNotEmpty()) {
+                if (filteredDuplicateGroups.isNotEmpty()) {
                   Spacer(modifier = Modifier.height(10.dp))
                   GlassActionButton(
                     text = "Keep 1 Copy in All Groups",
@@ -265,53 +504,36 @@ fun CleanScreen(
                       label = { Text("$mb MB") }
                     )
                   }
-                  items(LargeFileSort.entries) { mode ->
-                    val label = when (mode) {
-                      LargeFileSort.SIZE_DESC -> "Largest"
-                      LargeFileSort.DATE_DESC -> "Newest"
-                      LargeFileSort.NAME_ASC -> "Name"
-                    }
-                    FilterChip(
-                      selected = largeSort == mode,
-                      onClick = { largeSort = mode },
-                      label = { Text(label) }
-                    )
-                  }
-                }
-              }
-            }
-          }
-          CleanCategoryFilter.SCREENSHOTS, CleanCategoryFilter.BLANK, CleanCategoryFilter.OLD_DOWNLOADS, CleanCategoryFilter.TEMP_CACHE -> {
-            if (filteredFiles.isNotEmpty()) {
-              item {
-                GlassCard(
-                  hapticsEnabled = haptics,
-                  reduceMotion = reduceMotion,
-                  modifier = Modifier.fillMaxWidth()
-                ) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                  ) {
-                    Text(
-                      text = "${filteredFiles.size} item(s) • ${FormatUtils.formatBytes(filteredFiles.sumOf { it.sizeBytes })}",
-                      style = MaterialTheme.typography.titleMedium,
-                      color = glass.textPrimary
-                    )
-                    GlassActionButton(
-                      text = "Select All",
-                      isPrimary = false,
-                      hapticsEnabled = haptics,
-                      reduceMotion = reduceMotion,
-                      onClick = { onSelectItems(filteredFiles) }
-                    )
-                  }
                 }
               }
             }
           }
           else -> Unit
+        }
+
+        // Visible results bar for quick batch selection
+        if (activeFilter != CleanCategoryFilter.DUPLICATES && activeFilter != CleanCategoryFilter.APKS && filteredFiles.isNotEmpty()) {
+          item {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Text(
+                text = "${filteredFiles.size} file(s) • ${FormatUtils.formatBytes(filteredFiles.sumOf { it.sizeBytes })}",
+                style = MaterialTheme.typography.bodySmall,
+                color = glass.textSecondary,
+                fontWeight = FontWeight.SemiBold
+              )
+              GlassActionButton(
+                text = "Select Visible",
+                isPrimary = false,
+                hapticsEnabled = haptics,
+                reduceMotion = reduceMotion,
+                onClick = { onSelectItems(filteredFiles) }
+              )
+            }
+          }
         }
 
         // Content List
@@ -331,16 +553,16 @@ fun CleanScreen(
                 )
               }
             }
-            if (state.duplicateGroups.isEmpty()) {
+            if (filteredDuplicateGroups.isEmpty()) {
               item {
                 EmptyCleanCard(
                   hasScanned = state.latestSession != null,
-                  message = "No exact duplicate files found yet.",
+                  message = if (normalizedQuery.isNotEmpty()) "No duplicates matching \"$searchQuery\"." else "No exact duplicate files found yet.",
                   onScan = onStartDeepScan
                 )
               }
             } else {
-              items(state.duplicateGroups, key = { "${it.fileSizeBytes}_${it.sha256}" }) { group ->
+              items(filteredDuplicateGroups, key = { "${it.fileSizeBytes}_${it.sha256}" }) { group ->
                 DuplicateGroupGlassCard(
                   group = group,
                   selectedKeys = state.selectedKeys,
@@ -355,16 +577,16 @@ fun CleanScreen(
             }
           }
           CleanCategoryFilter.APKS -> {
-            if (state.apkMetadata.isEmpty()) {
+            if (filteredApks.isEmpty()) {
               item {
                 EmptyCleanCard(
                   hasScanned = state.latestSession != null,
-                  message = "No APK installer files found.",
+                  message = if (normalizedQuery.isNotEmpty()) "No APKs matching \"$searchQuery\"." else "No APK installer files found.",
                   onScan = onStartDeepScan
                 )
               }
             } else {
-              items(state.apkMetadata, key = { it.fileItem.uniqueKey }) { apk ->
+              items(filteredApks, key = { it.fileItem.uniqueKey }) { apk ->
                 ApkGlassCard(
                   apk = apk,
                   selected = apk.fileItem.uniqueKey in state.selectedKeys,
@@ -381,7 +603,11 @@ fun CleanScreen(
               item {
                 EmptyCleanCard(
                   hasScanned = state.latestSession != null,
-                  message = "Nothing found in ${activeFilter.label}.",
+                  message = if (normalizedQuery.isNotEmpty()) {
+                    "No files matching \"$searchQuery\" in ${activeFilter.label}."
+                  } else {
+                    "Nothing found in ${activeFilter.label}."
+                  },
                   onScan = onStartDeepScan
                 )
               }
@@ -408,6 +634,8 @@ fun CleanScreen(
           selectedCount = state.selectedItems.size,
           selectedBytes = state.selectedTotalBytes,
           isDeleting = state.isDeleting,
+          processedCount = state.cleanupProcessedCount,
+          totalCount = state.cleanupTotalCount,
           haptics = haptics,
           reduceMotion = reduceMotion,
           onClear = onClearSelection,
@@ -447,7 +675,7 @@ private fun CleanFileGlassRow(
       )
       FileThumbnailTile(
         item = item,
-        size = 48.dp,
+        size = 50.dp,
         onClick = onPreview
       )
       Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -545,7 +773,7 @@ private fun DuplicateGroupGlassCard(
         if (!readOnly) {
           Checkbox(checked = checked, onCheckedChange = { onToggleSelect(item.uniqueKey) })
         }
-        FileThumbnailTile(item = item, size = 40.dp, onClick = { onPreview(item) })
+        FileThumbnailTile(item = item, size = 44.dp, onClick = { onPreview(item) })
         Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
           Text(
             text = if (idx == 0) "${item.name} (Best to keep)" else item.name,
@@ -598,7 +826,7 @@ private fun ApkGlassCard(
       verticalAlignment = Alignment.CenterVertically
     ) {
       Checkbox(checked = selected, onCheckedChange = { onToggleSelect() })
-      FileThumbnailTile(item = apk.fileItem, size = 46.dp, onClick = onPreview)
+      FileThumbnailTile(item = apk.fileItem, size = 48.dp, onClick = onPreview)
       Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
         Text(
           text = apk.appLabel ?: apk.fileItem.name,
@@ -663,6 +891,8 @@ fun SelectionActionBar(
   selectedCount: Int,
   selectedBytes: Long,
   isDeleting: Boolean,
+  processedCount: Int,
+  totalCount: Int,
   haptics: Boolean,
   reduceMotion: Boolean,
   onClear: () -> Unit,
@@ -685,7 +915,11 @@ fun SelectionActionBar(
     ) {
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = if (isDeleting) "Cleaning…" else "$selectedCount selected",
+          text = if (isDeleting) {
+            if (totalCount > 0) "Cleaning $processedCount / $totalCount…" else "Cleaning…"
+          } else {
+            "$selectedCount selected"
+          },
           style = MaterialTheme.typography.titleMedium,
           color = glass.textPrimary
         )
@@ -706,7 +940,7 @@ fun SelectionActionBar(
           onClick = onClear
         )
         GlassActionButton(
-          text = if (isDeleting) "Working…" else "Clean",
+          text = if (isDeleting) "Cleaning…" else "Clean",
           icon = Icons.Outlined.DeleteOutline,
           isDestructive = true,
           enabled = !isDeleting && selectedCount > 0,

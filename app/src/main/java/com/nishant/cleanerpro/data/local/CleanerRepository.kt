@@ -65,6 +65,14 @@ class CleanerRepository(
   suspend fun getSafTreesSnapshot(): List<SafTreeGrant> =
     safTreeDao.getSafTreesSnapshot().map { it.toDomain() }
 
+  suspend fun saveLocalAccount(
+    name: String,
+    deviceLabel: String,
+    avatarId: Int,
+    storageGoalFreeGb: Int
+  ) = preferences.saveLocalAccount(name, deviceLabel, avatarId, storageGoalFreeGb)
+
+  suspend fun clearLocalAccount() = preferences.clearLocalAccount()
   suspend fun setProfileName(name: String) = preferences.setProfileName(name)
   suspend fun setThemeMode(mode: AppThemeMode) = preferences.setThemeMode(mode)
   suspend fun setHapticsEnabled(enabled: Boolean) = preferences.setHapticsEnabled(enabled)

@@ -30,9 +30,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -75,6 +77,7 @@ import com.nishant.cleanerpro.ui.components.CleanupVerificationDialog
 import com.nishant.cleanerpro.ui.components.LiquidGlassBackground
 import com.nishant.cleanerpro.ui.components.OriginalPreviewBottomSheet
 import com.nishant.cleanerpro.ui.components.SmartScanOrbModal
+import com.nishant.cleanerpro.ui.screens.AiAssistantScreen
 import com.nishant.cleanerpro.ui.screens.AppsScreen
 import com.nishant.cleanerpro.ui.screens.CleanCategoryFilter
 import com.nishant.cleanerpro.ui.screens.CleanScreen
@@ -92,10 +95,10 @@ private data class NavDestination(
   val unselectedIcon: ImageVector
 )
 
-// DESIGN.md Section 5: 4 calm top-level tabs
 private val TopDestinations = listOf(
   NavDestination("home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
-  NavDestination("clean", "Clean", Icons.Rounded.AutoAwesome, Icons.Rounded.AutoAwesome),
+  NavDestination("clean", "Clean", Icons.Filled.CleaningServices, Icons.Outlined.CleaningServices),
+  NavDestination("assistant", "AI", Icons.Rounded.AutoAwesome, Icons.Rounded.AutoAwesome),
   NavDestination("apps", "Apps", Icons.Filled.Apps, Icons.Outlined.Apps),
   NavDestination("settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 )
@@ -191,9 +194,13 @@ private fun CleanerProShell(
 
   LaunchedEffect(state.pendingMediaConfirmation) {
     val req = state.pendingMediaConfirmation ?: return@LaunchedEffect
-    mediaDeleteSenderLauncher.launch(
-      IntentSenderRequest.Builder(req.pendingIntent.intentSender).build()
-    )
+    runCatching {
+      mediaDeleteSenderLauncher.launch(
+        IntentSenderRequest.Builder(req.pendingIntent.intentSender).build()
+      )
+    }.onFailure { t ->
+      viewModel.onMediaDeleteLaunchFailed(t.localizedMessage)
+    }
   }
 
   fun requestStoragePermission() {
@@ -234,13 +241,18 @@ private fun CleanerProShell(
   LiquidGlassBackground(reduceMotion = state.settings.reduceMotion) {
     if (showSplash) {
       QuickLaunchSplash(
+        profileName = state.settings.profileName,
+        freeStorageBytes = state.freeStorageBytes,
+        totalStorageBytes = state.totalStorageBytes,
         reduceMotion = state.settings.reduceMotion,
         onFinished = { showSplash = false }
       )
     } else if (!state.settings.hasCompletedOnboarding || forceShowOnboarding) {
       OnboardingFlow(
+        settings = state.settings,
         permissions = state.permissions,
         reduceMotion = state.settings.reduceMotion,
+        onSaveLocalAccount = viewModel::saveLocalAccount,
         onRequestStorageAccess = ::requestStoragePermission,
         onAddFolder = { safLauncher.launch(null) },
         onRequestNotifications = ::requestNotificationPermission,
@@ -281,11 +293,13 @@ private fun CleanerProShell(
                   DashboardScreen(
                     state = state,
                     isExpandedWidth = isExpandedWidth,
-                    onStartDeepScan = viewModel::startDeepScan,
+                    onStartDeepScan = { viewModel.startDeepScan(quickCleanAfter = false) },
+                    onQuickCleanSafe = viewModel::quickCleanSafeNow,
                     onOpenCleanCategory = { categoryKey ->
                       cleanCategoryKey = categoryKey
                       navigateTopLevel("clean")
                     },
+                    onOpenAiAssistant = { navigateTopLevel("assistant") },
                     onOpenSettings = { navigateTopLevel("settings") }
                   )
                 }
@@ -298,6 +312,7 @@ private fun CleanerProShell(
                     onToggleSelect = viewModel::toggleSelection,
                     onSelectItems = viewModel::selectItems,
                     onSelectAllSafe = viewModel::selectSafeCandidates,
+                    onQuickCleanSafe = viewModel::quickCleanSafeNow,
                     onSelectDuplicateExtras = viewModel::selectDuplicateExtrasInGroup,
                     onSelectAllDuplicateExtras = viewModel::selectAllDuplicateExtras,
                     onClearSelection = viewModel::clearSelection,
@@ -309,7 +324,22 @@ private fun CleanerProShell(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                       )
                     },
-                    onStartDeepScan = viewModel::startDeepScan
+                    onStartDeepScan = { viewModel.startDeepScan(quickCleanAfter = false) }
+                  )
+                }
+                composable("assistant") {
+                  AiAssistantScreen(
+                    state = state,
+                    isExpandedWidth = isExpandedWidth,
+                    onSendMessage = viewModel::sendAiMessage,
+                    onRetryLast = viewModel::retryLastAiMessage,
+                    onClearChat = viewModel::clearAiChat,
+                    onQuickCleanSafe = viewModel::quickCleanSafeNow,
+                    onStartDeepScan = { viewModel.startDeepScan(quickCleanAfter = false) },
+                    onOpenCleanCategory = { categoryKey ->
+                      cleanCategoryKey = categoryKey
+                      navigateTopLevel("clean")
+                    }
                   )
                 }
                 composable("apps") {
@@ -335,7 +365,8 @@ private fun CleanerProShell(
                   SettingsScreen(
                     state = state,
                     isExpandedWidth = isExpandedWidth,
-                    onSetProfileName = viewModel::setProfileName,
+                    onSaveLocalAccount = viewModel::saveLocalAccount,
+                    onClearLocalAccount = viewModel::clearLocalAccount,
                     onSetThemeMode = viewModel::setThemeMode,
                     onSetHapticsEnabled = viewModel::setHapticsEnabled,
                     onSetReduceMotion = viewModel::setReduceMotion,
@@ -362,7 +393,7 @@ private fun CleanerProShell(
                   modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                 )
               }
             }
@@ -371,7 +402,7 @@ private fun CleanerProShell(
       }
     }
 
-    // Full-screen Smart Scan Orb Modal (DESIGN.md 6.4)
+    // Full-screen Smart Scan Orb Modal
     AnimatedVisibility(
       visible = state.scanProgress.isScanning,
       enter = fadeIn() + slideInVertically { it / 8 },

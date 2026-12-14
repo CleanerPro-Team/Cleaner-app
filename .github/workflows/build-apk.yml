@@ -1,10 +1,9 @@
-
 name: Build Android APK
 
 on:
   push:
     branches: [ main, master ]
-    tags: [ 'v*' ]
+    tags: [ 'v*', 'V*' ]
   workflow_dispatch:
 
 permissions:
@@ -45,58 +44,96 @@ jobs:
             fi
           fi
 
-      # 5. Grant Gradle execution permission
+      # 5. Restore Firebase google-services.json from repository secret if omitted from git
+      - name: Restore google-services.json if provided via secret
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          elif [ -f app/google-services.json ]; then
+            echo "Using checked-in app/google-services.json."
+          else
+            echo "::warning::app/google-services.json not found and GOOGLE_SERVICES_JSON_BASE64 secret is unset."
+          fi
+
+      # 6. Grant Gradle execution permission
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      # 6. Run unit tests
+      # 7. Run pure JVM unit tests
       - name: Run pure JVM unit tests
         run: |
           ./gradlew :app:testDebugUnitTest \
+            --tests "com.nishant.cleanerpro.FirebaseAuthAndModelsTest" \
+            --tests "com.nishant.cleanerpro.ExperienceAndResilienceTest" \
+            --tests "com.nishant.cleanerpro.FileSignatureInspectorTest" \
+            --tests "com.nishant.cleanerpro.StorageAndRamMathTest" \
             --tests "com.nishant.cleanerpro.JunkClassifierTest" \
             --tests "com.nishant.cleanerpro.DuplicateAnalyzerTest" \
             --tests "com.nishant.cleanerpro.FormatUtilsTest" \
             --tests "com.example.ExampleUnitTest"
 
-      # 7. Build Android APK
+      # 8. Build Android APK (Debug + Signed Release if keystore secret is configured)
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
-      # 8. Rename APK to permanent filename
-      - name: Prepare final APK
+      - name: Build Signed Release APK (when release keystore secrets are set)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          SOURCE_APK="app/build/outputs/apk/debug/app-debug.apk"
-          FINAL_APK="CleanerPro.apk"
-
-          if [ ! -f "$SOURCE_APK" ]; then
-            echo "::error::Build failed: APK file not found."
-            exit 1
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > /tmp/ci-upload-key.jks
+            KEYSTORE_PATH=/tmp/ci-upload-key.jks ./gradlew assembleRelease
+            rm -f /tmp/ci-upload-key.jks
+          else
+            echo "Release keystore secrets not set; skipping CI assembleRelease (using debug/checked-in APK)."
           fi
 
-          cp "$SOURCE_APK" "$FINAL_APK"
-
-          if [ ! -s "$FINAL_APK" ]; then
-            echo "::error::Final APK is missing or empty."
+      # 9. Prepare release artifacts cleanly
+      - name: Prepare final APK artifacts
+        run: |
+          mkdir -p release-artifacts
+          SOURCE_DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$SOURCE_DEBUG_APK" ]; then
+            echo "::error::Build failed: Debug APK not found."
             exit 1
           fi
+          cp "$SOURCE_DEBUG_APK" "CleanerPro.apk"
+          cp "$SOURCE_DEBUG_APK" "release-artifacts/CleanerPro.apk"
 
-          echo "APK successfully prepared:"
-          ls -lh "$FINAL_APK"
+          SOURCE_RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ -f "$SOURCE_RELEASE_APK" ]; then
+            cp "$SOURCE_RELEASE_APK" "release-artifacts/CleanerPro-release-signed.apk"
+            (cd release-artifacts && sha256sum CleanerPro-release-signed.apk > CleanerPro-release-signed.apk.sha256)
+          elif ls release/CleanerPro-*.apk >/dev/null 2>&1; then
+            cp release/CleanerPro-*.apk release-artifacts/
+            if ls release/CleanerPro-*.sha256 >/dev/null 2>&1; then
+              cp release/CleanerPro-*.sha256 release-artifacts/
+            fi
+          fi
 
-      # 9. Upload permanent APK artifact
+          ls -lh release-artifacts/
+
+      # 10. Upload APK artifact
       - name: Upload APK to GitHub Actions Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: CleanerPro
-          path: CleanerPro.apk
+          path: release-artifacts/
           if-no-files-found: error
           retention-days: 30
 
-      # 10. Publish GitHub Release
+      # 11. Publish GitHub Release (supports both v1.0.6 and V1.0.6 tags)
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/V')
         uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          files: CleanerPro.apk
+          files: release-artifacts/*
           fail_on_unmatched_files: true
           generate_release_notes: true

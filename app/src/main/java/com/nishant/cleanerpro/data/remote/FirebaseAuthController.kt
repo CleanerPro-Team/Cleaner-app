@@ -9,12 +9,12 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseTooManyRequestsException
 import com.google.firebase.auth.FirebaseAuth
@@ -52,6 +52,15 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
   else -> null
 }
 
+internal fun isFirebaseConfigured(context: Context): Boolean =
+  runCatching { FirebaseApp.getApps(context.applicationContext).isNotEmpty() }.getOrDefault(false)
+
+internal fun resolveDefaultWebClientId(context: Context): String? {
+  val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+  if (resId == 0) return null
+  return runCatching { context.getString(resId).trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+}
+
 fun attemptAutoSignIn(
   context: Context,
   credentialManager: CredentialManager,
@@ -59,6 +68,10 @@ fun attemptAutoSignIn(
   onUnauthenticated: () -> Unit,
   scope: CoroutineScope
 ) {
+  if (!isFirebaseConfigured(context)) {
+    onUnauthenticated()
+    return
+  }
   if (Firebase.auth.currentUser != null) {
     onAuthSuccess()
     return
@@ -67,9 +80,7 @@ fun attemptAutoSignIn(
     onUnauthenticated()
     return
   }
-  val clientId = try {
-    context.getString(R.string.default_web_client_id)
-  } catch (_: Exception) {
+  val clientId = resolveDefaultWebClientId(context) ?: run {
     onUnauthenticated()
     return
   }
@@ -108,13 +119,15 @@ fun onGoogleSignInClicked(
   scope: CoroutineScope,
   onAuthCancelled: () -> Unit = {}
 ) {
+  if (!isFirebaseConfigured(context)) {
+    onAuthError("Firebase config (google-services.json) is missing in this build.")
+    return
+  }
   val activity = context.findActivity() ?: run {
     onAuthError("Unable to launch Google Sign-In without an Activity context")
     return
   }
-  val clientId = try {
-    context.getString(R.string.default_web_client_id)
-  } catch (_: Exception) {
+  val clientId = resolveDefaultWebClientId(context) ?: run {
     onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
     return
   }
@@ -167,6 +180,10 @@ fun startPhoneOtpVerification(
   onVerified: () -> Unit,
   onError: (String) -> Unit
 ) {
+  if (!isFirebaseConfigured(context)) {
+    onError("Firebase config (google-services.json) is missing in this build.")
+    return
+  }
   val activity = context.findActivity() ?: run {
     onError("Phone verification requires an active screen")
     return

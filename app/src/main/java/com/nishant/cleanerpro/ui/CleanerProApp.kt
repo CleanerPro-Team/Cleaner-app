@@ -107,6 +107,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.nishant.cleanerpro.AppContainer
 import com.nishant.cleanerpro.data.local.CleanerSettings
+import com.nishant.cleanerpro.data.remote.isFirebaseConfigured
 import com.nishant.cleanerpro.data.remote.signOutFirebase
 import com.nishant.cleanerpro.ui.components.CleanupReviewBottomSheet
 import com.nishant.cleanerpro.ui.components.CleanupVerificationDialog
@@ -154,14 +155,19 @@ fun CleanerProApp(
   val localSettings by container.preferences.settingsFlow.collectAsStateWithLifecycle(
     initialValue = CleanerSettings()
   )
-  val auth = remember { Firebase.auth }
-  var currentUser by remember { mutableStateOf(auth.currentUser) }
+  val firebaseReady = remember(context) { isFirebaseConfigured(context) }
+  val auth = remember(firebaseReady) { if (firebaseReady) Firebase.auth else null }
+  var currentUser by remember(auth) { mutableStateOf(auth?.currentUser) }
   DisposableEffect(auth) {
-    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-      currentUser = firebaseAuth.currentUser
+    if (auth == null) {
+      onDispose { }
+    } else {
+      val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        currentUser = firebaseAuth.currentUser
+      }
+      auth.addAuthStateListener(listener)
+      onDispose { auth.removeAuthStateListener(listener) }
     }
-    auth.addAuthStateListener(listener)
-    onDispose { auth.removeAuthStateListener(listener) }
   }
 
   var showSplash by rememberSaveable { mutableStateOf(!skipLaunchSplash) }

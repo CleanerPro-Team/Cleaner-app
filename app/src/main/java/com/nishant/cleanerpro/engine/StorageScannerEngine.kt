@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.nishant.cleanerpro.data.local.CleanerSettings
@@ -47,6 +48,8 @@ class StorageScannerEngine(
     var restrictedDirsSkipped = 0
     val coverageParts = mutableListOf<String>()
 
+    var lastProgressAtMs = 0L
+
     fun recordItem(item: IndexedFileItem, dedupeKey: String) {
       if (seenKeys.add(dedupeKey)) {
         indexed.add(item)
@@ -56,6 +59,24 @@ class StorageScannerEngine(
             clutterBytes += item.sizeBytes
           }
         }
+      }
+    }
+
+    fun emitThrottledProgress(progressPercent: Int, phase: String, location: String) {
+      val now = SystemClock.uptimeMillis()
+      if (now - lastProgressAtMs >= 85L) {
+        lastProgressAtMs = now
+        onProgress(
+          ScanProgress(
+            isScanning = true,
+            progressPercent = progressPercent,
+            phase = phase,
+            currentLocation = location,
+            scannedCount = indexed.size,
+            indexedBytes = totalBytes,
+            clutterBytesFound = clutterBytes
+          )
+        )
       }
     }
 
@@ -83,19 +104,11 @@ class StorageScannerEngine(
             seenKeys = seenKeys
           ) { item, dedupeKey ->
             recordItem(item, dedupeKey)
-            if (indexed.size % 80 == 0) {
-              onProgress(
-                ScanProgress(
-                  isScanning = true,
-                  progressPercent = (12 + (indexed.size / 120).coerceAtMost(36)),
-                  phase = "Deep scanning internal & SD storage…",
-                  currentLocation = item.parentPath.substringAfterLast('/', item.parentPath),
-                  scannedCount = indexed.size,
-                  indexedBytes = totalBytes,
-                  clutterBytesFound = clutterBytes
-                )
-              )
-            }
+            emitThrottledProgress(
+              progressPercent = (12 + (indexed.size / 120).coerceAtMost(36)),
+              phase = "Deep scanning internal & SD storage…",
+              location = item.parentPath.substringAfterLast('/', item.parentPath)
+            )
           }
           restrictedDirsSkipped += res.second
         }
@@ -121,19 +134,11 @@ class StorageScannerEngine(
         coroutineContext.ensureActive()
         mediaCount += scanMediaCollectionPaginated(collectionUri, settings, seenKeys) { item, dedupeKey ->
           recordItem(item, dedupeKey)
-          if (indexed.size % 80 == 0) {
-            onProgress(
-              ScanProgress(
-                isScanning = true,
-                progressPercent = (52 + (indexed.size / 200).coerceAtMost(24)),
-                phase = "Checking $label…",
-                currentLocation = item.parentPath.substringAfterLast('/', item.parentPath),
-                scannedCount = indexed.size,
-                indexedBytes = totalBytes,
-                clutterBytesFound = clutterBytes
-              )
-            )
-          }
+          emitThrottledProgress(
+            progressPercent = (52 + (indexed.size / 200).coerceAtMost(24)),
+            phase = "Checking $label…",
+            location = item.parentPath.substringAfterLast('/', item.parentPath)
+          )
         }
       }
       if (mediaCount > 0) {
@@ -162,19 +167,11 @@ class StorageScannerEngine(
             seenKeys = seenKeys
           ) { item, dedupeKey ->
             recordItem(item, dedupeKey)
-            if (indexed.size % 50 == 0) {
-              onProgress(
-                ScanProgress(
-                  isScanning = true,
-                  progressPercent = 82,
-                  phase = "Scanning selected folders…",
-                  currentLocation = item.parentPath,
-                  scannedCount = indexed.size,
-                  indexedBytes = totalBytes,
-                  clutterBytesFound = clutterBytes
-                )
-              )
-            }
+            emitThrottledProgress(
+              progressPercent = 82,
+              phase = "Scanning selected folders…",
+              location = item.parentPath
+            )
           }
         }
         coverageParts.add("${permissions.grantedSafTrees.size} SAF folder(s)")
@@ -368,7 +365,10 @@ class StorageScannerEngine(
             isDirectory = false,
             riskClassification = decision.risk,
             riskReason = decision.reason,
-            cleanupScore = decision.cleanupScore
+            cleanupScore = decision.cleanupScore,
+            confidencePercent = decision.confidencePercent,
+            confidenceLabel = decision.confidenceLabel,
+            detectionSource = decision.detectionSource
           )
           onItem(item, dedupeKey)
           totalFound++
@@ -474,7 +474,10 @@ class StorageScannerEngine(
                 isDirectory = false,
                 riskClassification = decision.risk,
                 riskReason = decision.reason,
-                cleanupScore = decision.cleanupScore
+                cleanupScore = decision.cleanupScore,
+                confidencePercent = decision.confidencePercent,
+                confidenceLabel = decision.confidenceLabel,
+                detectionSource = decision.detectionSource
               ),
               dedupeKey
             )
@@ -517,7 +520,10 @@ class StorageScannerEngine(
               isDirectory = true,
               riskClassification = decision.risk,
               riskReason = decision.reason,
-              cleanupScore = decision.cleanupScore
+              cleanupScore = decision.cleanupScore,
+              confidencePercent = decision.confidencePercent,
+              confidenceLabel = decision.confidenceLabel,
+              detectionSource = decision.detectionSource
             ),
             dedupeKey
           )
@@ -593,7 +599,10 @@ class StorageScannerEngine(
               isDirectory = true,
               riskClassification = decision.risk,
               riskReason = decision.reason,
-              cleanupScore = decision.cleanupScore
+              cleanupScore = decision.cleanupScore,
+              confidencePercent = decision.confidencePercent,
+              confidenceLabel = decision.confidenceLabel,
+              detectionSource = decision.detectionSource
             ),
             dedupeKey
           )
@@ -611,35 +620,56 @@ class StorageScannerEngine(
           if (seenKeys.contains(dedupeKey)) continue
 
           val ext = child.extension
+          val size = child.length().coerceAtLeast(0L)
+          val modMillis = child.lastModified()
+          val lowerExt = ext.lowercase(Locale.ROOT)
+          val shouldSniffHeader = size > 0L && (
+            lowerExt.isEmpty() ||
+              lowerExt in JunkClassifier.strictAllowlistExtensions ||
+              lowerExt == "bak" ||
+              lowerExt == "bin" ||
+              lowerExt == "dat" ||
+              lowerExt == "apk"
+            )
+          val headerSig = if (shouldSniffHeader) {
+            FileSignatureInspector.inspectFileHeader(child)
+          } else {
+            DetectedSignature.NONE
+          }
+          val parentStr = child.parent ?: dir.absolutePath
           val decision = JunkClassifier.classify(
             name = child.name,
             extension = ext,
-            parentPath = child.parent ?: dir.absolutePath,
-            sizeBytes = child.length().coerceAtLeast(0L),
-            modifiedAtMillis = child.lastModified(),
+            parentPath = parentStr,
+            sizeBytes = size,
+            modifiedAtMillis = modMillis,
             mimeType = null,
             isDirectory = false,
             largeFileThresholdBytes = settings.largeFileThresholdBytes,
             oldDownloadThresholdDays = settings.oldDownloadThresholdDays,
-            screenshotAgeDays = settings.screenshotAgeDays
+            screenshotAgeDays = settings.screenshotAgeDays,
+            headerSignature = headerSig
           )
           onItem(
             IndexedFileItem(
               uniqueKey = "fs:${child.absolutePath}",
               name = child.name,
               extension = ext,
-              sizeBytes = child.length().coerceAtLeast(0L),
-              parentPath = child.parent ?: dir.absolutePath,
+              sizeBytes = size,
+              parentPath = parentStr,
               fullPathOrUri = child.absolutePath,
               contentUri = null,
-              modifiedAtMillis = child.lastModified(),
+              modifiedAtMillis = modMillis,
               mimeType = null,
               category = decision.category,
               accessSource = AccessSource.DIRECT_FILESYSTEM,
               isDirectory = false,
               riskClassification = decision.risk,
               riskReason = decision.reason,
-              cleanupScore = decision.cleanupScore
+              cleanupScore = decision.cleanupScore,
+              confidencePercent = decision.confidencePercent,
+              confidenceLabel = decision.confidenceLabel,
+              detectionSource = decision.detectionSource
             ),
             dedupeKey
           )
@@ -652,21 +682,32 @@ class StorageScannerEngine(
 
   private fun discoverReadableRoots(volumes: List<StorageVolumeInfo>): List<File> {
     val roots = LinkedHashSet<File>()
+    val seenCanonical = HashSet<String>()
     @Suppress("DEPRECATION")
     val primaryExt = Environment.getExternalStorageDirectory()
     if (primaryExt.exists() && primaryExt.canRead()) {
-      roots.add(primaryExt)
+      val canon = runCatching { primaryExt.canonicalPath }.getOrDefault(primaryExt.absolutePath)
+      if (seenCanonical.add(canon)) roots.add(primaryExt)
     }
     for (vol in volumes) {
       val path = vol.path ?: continue
       val f = File(path)
       if (f.exists() && f.canRead()) {
-        roots.add(f)
+        val canon = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+        if (seenCanonical.add(canon)) roots.add(f)
       }
     }
     return roots.toList()
   }
 
-  private fun normalizeDedupeKey(pathOrUri: String): String =
-    pathOrUri.trim().lowercase(Locale.ROOT)
+  private fun normalizeDedupeKey(pathOrUri: String): String {
+    val lower = pathOrUri.trim().lowercase(Locale.ROOT)
+    return when {
+      lower.startsWith("/sdcard/") -> "/storage/emulated/0/" + lower.removePrefix("/sdcard/")
+      lower == "/sdcard" -> "/storage/emulated/0"
+      lower.startsWith("/storage/self/primary/") -> "/storage/emulated/0/" + lower.removePrefix("/storage/self/primary/")
+      lower == "/storage/self/primary" -> "/storage/emulated/0"
+      else -> lower
+    }
+  }
 }

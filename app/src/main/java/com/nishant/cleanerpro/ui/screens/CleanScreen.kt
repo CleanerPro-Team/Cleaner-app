@@ -31,9 +31,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -63,7 +61,13 @@ import com.nishant.cleanerpro.ui.CleanerUiState
 import com.nishant.cleanerpro.ui.components.FileThumbnailTile
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
+import com.nishant.cleanerpro.ui.components.LocalSensoryFeedback
 import com.nishant.cleanerpro.ui.components.RiskBadge
+import com.nishant.cleanerpro.ui.components.StaggeredTallyReveal
+import com.nishant.cleanerpro.ui.components.TallyCapsuleGauge
+import com.nishant.cleanerpro.ui.components.TallyFilterChip
+import com.nishant.cleanerpro.ui.components.TallyRollingBytesText
+import com.nishant.cleanerpro.ui.components.TallySpringIconButton
 import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
 
 enum class CleanCategoryFilter(val key: String, val label: String) {
@@ -135,6 +139,7 @@ fun CleanScreen(
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
+  val sensory = LocalSensoryFeedback.current
   val activeFilter = remember(activeCategoryKey) {
     CleanCategoryFilter.entries.firstOrNull { it.key == activeCategoryKey } ?: CleanCategoryFilter.TOP_PICKS
   }
@@ -279,20 +284,18 @@ fun CleanScreen(
                 color = glass.textSecondary
               )
             }
-            IconButton(
+            TallySpringIconButton(
               onClick = { showAdvancedFilters = !showAdvancedFilters },
+              icon = Icons.Outlined.Tune,
+              contentDescription = "Filter and sort options",
+              tint = if (showAdvancedFilters || riskFilter != CleanRiskFilter.ALL || typeFilter != CleanMediaTypeFilter.ALL) {
+                glass.accentBlue
+              } else {
+                glass.textPrimary
+              },
+              reduceMotion = reduceMotion,
               modifier = Modifier.testTag("toggle_filters_button")
-            ) {
-              Icon(
-                imageVector = Icons.Outlined.Tune,
-                contentDescription = "Filter and sort options",
-                tint = if (showAdvancedFilters || riskFilter != CleanRiskFilter.ALL || typeFilter != CleanMediaTypeFilter.ALL) {
-                  glass.accentBlue
-                } else {
-                  glass.textPrimary
-                }
-              )
-            }
+            )
           }
         }
 
@@ -307,18 +310,22 @@ fun CleanScreen(
             },
             trailingIcon = {
               if (searchQuery.isNotEmpty()) {
-                IconButton(onClick = { searchQuery = "" }) {
-                  Icon(Icons.Outlined.Close, contentDescription = "Clear search", tint = glass.textSecondary)
-                }
+                TallySpringIconButton(
+                  onClick = { searchQuery = "" },
+                  icon = Icons.Outlined.Close,
+                  contentDescription = "Clear search",
+                  tint = glass.textSecondary,
+                  reduceMotion = reduceMotion
+                )
               }
             },
             singleLine = true,
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = OutlinedTextFieldDefaults.colors(
               focusedContainerColor = glass.glassCard,
               unfocusedContainerColor = glass.glassCard,
               focusedBorderColor = glass.accentBlue,
-              unfocusedBorderColor = glass.hairline
+              unfocusedBorderColor = glass.hairlineStrong
             ),
             modifier = Modifier.fillMaxWidth().testTag("clean_search_input")
           )
@@ -328,10 +335,12 @@ fun CleanScreen(
         item {
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(CleanCategoryFilter.entries) { filter ->
-              FilterChip(
+              TallyFilterChip(
                 selected = activeFilter == filter,
+                label = filter.label,
+                accentColor = if (filter == CleanCategoryFilter.TOP_PICKS) glass.accentCoral else glass.accentBlue,
+                reduceMotion = reduceMotion,
                 onClick = { onSelectCategoryKey(filter.key) },
-                label = { Text(filter.label) },
                 modifier = Modifier.testTag("clean_filter_${filter.key.lowercase()}")
               )
             }
@@ -355,10 +364,11 @@ fun CleanScreen(
               Spacer(modifier = Modifier.height(6.dp))
               LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(CleanRiskFilter.entries) { rf ->
-                  FilterChip(
+                  TallyFilterChip(
                     selected = riskFilter == rf,
-                    onClick = { riskFilter = rf },
-                    label = { Text(rf.label) }
+                    label = rf.label,
+                    reduceMotion = reduceMotion,
+                    onClick = { riskFilter = rf }
                   )
                 }
               }
@@ -371,10 +381,11 @@ fun CleanScreen(
               Spacer(modifier = Modifier.height(6.dp))
               LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(CleanMediaTypeFilter.entries) { tf ->
-                  FilterChip(
+                  TallyFilterChip(
                     selected = typeFilter == tf,
-                    onClick = { typeFilter = tf },
-                    label = { Text(tf.label) }
+                    label = tf.label,
+                    reduceMotion = reduceMotion,
+                    onClick = { typeFilter = tf }
                   )
                 }
               }
@@ -387,10 +398,11 @@ fun CleanScreen(
               Spacer(modifier = Modifier.height(6.dp))
               LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(CleanSortOrder.entries) { so ->
-                  FilterChip(
+                  TallyFilterChip(
                     selected = sortOrder == so,
-                    onClick = { sortOrder = so },
-                    label = { Text(so.label) }
+                    label = so.label,
+                    reduceMotion = reduceMotion,
+                    onClick = { sortOrder = so }
                   )
                 }
               }
@@ -404,56 +416,90 @@ fun CleanScreen(
             if (state.safeCandidates.isNotEmpty()) {
               val safeTotal = state.safeCandidates.sumOf { it.sizeBytes }
               item {
-                GlassCard(
-                  elevated = true,
-                  hapticsEnabled = haptics,
-                  reduceMotion = reduceMotion,
-                  modifier = Modifier.fillMaxWidth()
-                ) {
-                  Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                      verticalAlignment = Alignment.CenterVertically
-                    ) {
-                      Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                          text = "${state.safeCandidates.size} safe temporary files",
-                          style = MaterialTheme.typography.titleMedium,
-                          color = glass.textPrimary
-                        )
-                        Text(
-                          text = "${FormatUtils.formatBytes(safeTotal)} ready to remove instantly",
-                          style = MaterialTheme.typography.bodySmall,
-                          color = glass.accentMint,
-                          fontWeight = FontWeight.SemiBold
+                StaggeredTallyReveal(index = 0, reduceMotion = reduceMotion) {
+                  GlassCard(
+                    elevated = true,
+                    hapticsEnabled = haptics,
+                    reduceMotion = reduceMotion,
+                    modifier = Modifier.fillMaxWidth()
+                  ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                      ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                          Text(
+                            text = "${state.safeCandidates.size} verified temporary files",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = glass.textPrimary
+                          )
+                          Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                          ) {
+                            TallyRollingBytesText(
+                              bytes = safeTotal,
+                              style = MaterialTheme.typography.titleLarge,
+                              color = glass.accentCoral,
+                              reduceMotion = reduceMotion
+                            )
+                            Text(
+                              text = "safe to clean",
+                              style = MaterialTheme.typography.bodySmall,
+                              color = glass.accentMint,
+                              fontWeight = FontWeight.SemiBold
+                            )
+                          }
+                          Text(
+                            text = "Personal media, documents & APKs remain protected",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glass.textSecondary
+                          )
+                        }
+                        GlassActionButton(
+                          text = "Review Safe",
+                          icon = Icons.Outlined.CheckCircle,
+                          isPrimary = false,
+                          compact = true,
+                          hapticsEnabled = haptics,
+                          reduceMotion = reduceMotion,
+                          onClick = { onReviewCleanup(state.safeCandidates) },
+                          modifier = Modifier.testTag("review_safe_button")
                         )
                       }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                       GlassActionButton(
                         text = "Select Safe",
                         icon = Icons.Outlined.CheckCircle,
                         isPrimary = false,
+                        compact = true,
                         hapticsEnabled = haptics,
                         reduceMotion = reduceMotion,
                         onClick = onSelectAllSafe,
-                        modifier = Modifier.testTag("select_safe_button")
+                        modifier = Modifier.weight(0.9f).testTag("select_safe_button")
+                      )
+                      GlassActionButton(
+                        text = if (state.isDeleting) {
+                          "Cleaning ${state.cleanupProcessedCount}/${state.cleanupTotalCount}…"
+                        } else {
+                          "Quick Clean (${FormatUtils.formatBytes(safeTotal)})"
+                        },
+                        icon = Icons.Outlined.Bolt,
+                        enabled = !state.isDeleting,
+                        hapticsEnabled = haptics,
+                        reduceMotion = reduceMotion,
+                        onClick = onQuickCleanSafe,
+                        modifier = Modifier.weight(1.3f).testTag("quick_clean_safe_button")
                       )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    GlassActionButton(
-                      text = if (state.isDeleting) {
-                        "Cleaning ${state.cleanupProcessedCount}/${state.cleanupTotalCount}…"
-                      } else {
-                        "1-Tap Quick Clean (${FormatUtils.formatBytes(safeTotal)})"
-                      },
-                      icon = Icons.Outlined.Bolt,
-                      enabled = !state.isDeleting,
-                      hapticsEnabled = haptics,
-                      reduceMotion = reduceMotion,
-                      onClick = onQuickCleanSafe,
-                      modifier = Modifier.fillMaxWidth().testTag("quick_clean_safe_button")
-                    )
                   }
+                }
                 }
               }
             }
@@ -486,6 +532,7 @@ fun CleanScreen(
                     text = "Pick Photos",
                     icon = Icons.Outlined.PhotoLibrary,
                     isPrimary = false,
+                    compact = true,
                     hapticsEnabled = haptics,
                     reduceMotion = reduceMotion,
                     onClick = onLaunchPhotoPicker
@@ -521,10 +568,11 @@ fun CleanScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                   items(listOf(10L, 50L, 100L, 250L)) { mb ->
-                    FilterChip(
+                    TallyFilterChip(
                       selected = thresholdMb == mb,
-                      onClick = { onSetLargeThresholdMb(mb) },
-                      label = { Text("$mb MB") }
+                      label = "$mb MB",
+                      reduceMotion = reduceMotion,
+                      onClick = { onSetLargeThresholdMb(mb) }
                     )
                   }
                 }
@@ -544,6 +592,9 @@ fun CleanScreen(
         )
         if (activeFilter !in specialTabs && filteredFiles.isNotEmpty()) {
           item {
+            val safeVisibleCount = remember(filteredFiles) {
+              filteredFiles.count { it.riskClassification == RiskClassification.SAFE_CANDIDATE }
+            }
             Row(
               modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
               horizontalArrangement = Arrangement.SpaceBetween,
@@ -556,11 +607,14 @@ fun CleanScreen(
                 fontWeight = FontWeight.SemiBold
               )
               GlassActionButton(
-                text = "Select Visible",
+                text = if (safeVisibleCount > 0) "Select Safe ($safeVisibleCount)" else "Select Safe",
                 isPrimary = false,
+                compact = true,
+                enabled = safeVisibleCount > 0,
                 hapticsEnabled = haptics,
                 reduceMotion = reduceMotion,
-                onClick = { onSelectItems(filteredFiles) }
+                onClick = { onSelectItems(filteredFiles) },
+                modifier = Modifier.testTag("select_visible_safe_button")
               )
             }
           }
@@ -689,6 +743,7 @@ fun CleanScreen(
                   GlassActionButton(
                     text = "Empty All",
                     isDestructive = true,
+                    compact = true,
                     hapticsEnabled = haptics,
                     reduceMotion = reduceMotion,
                     onClick = onEmptyRecycleBin
@@ -806,6 +861,13 @@ private fun CleanFileGlassRow(
         onClick = onPreview
       )
       Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+        val typeTag = remember(item.uniqueKey) {
+          when {
+            item.isDirectory -> "Folder"
+            item.extension.isNotBlank() -> "${item.category.label} • .${item.extension.uppercase()}"
+            else -> item.category.label
+          }
+        }
         Text(
           text = item.name,
           style = MaterialTheme.typography.titleMedium,
@@ -814,7 +876,15 @@ private fun CleanFileGlassRow(
           overflow = TextOverflow.Ellipsis
         )
         Text(
-          text = item.riskReason,
+          text = item.fullPathOrUri,
+          style = MaterialTheme.typography.labelSmall,
+          color = glass.textTertiary,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = "$typeTag — ${item.riskReason}",
           style = MaterialTheme.typography.bodySmall,
           color = glass.textSecondary,
           maxLines = 2,
@@ -826,21 +896,38 @@ private fun CleanFileGlassRow(
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
           RiskBadge(risk = item.riskClassification)
+          val sizeDisplay = if (item.isDirectory) {
+            "Empty folder"
+          } else if (item.sizeBytes < 1024L) {
+            FormatUtils.formatExactBytes(item.sizeBytes)
+          } else {
+            "${FormatUtils.formatBinaryBytes(item.sizeBytes)} (${FormatUtils.formatDecimalBytes(item.sizeBytes)})"
+          }
           Text(
-            text = if (item.isDirectory) "Empty folder" else FormatUtils.formatBytes(item.sizeBytes),
+            text = sizeDisplay,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
-            color = glass.textPrimary
+            color = glass.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
           )
         }
-      }
-      IconButton(onClick = onPreview) {
-        Icon(
-          imageVector = Icons.Outlined.Visibility,
-          contentDescription = "Preview file",
-          tint = glass.textSecondary
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = "Modified ${FormatUtils.formatDateTime(item.modifiedAtMillis)} • ${item.confidenceLabel} (${item.confidencePercent}%) • ${item.detectionSource}",
+          style = MaterialTheme.typography.labelSmall,
+          color = glass.textSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
         )
       }
+      TallySpringIconButton(
+        onClick = onPreview,
+        icon = Icons.Outlined.Visibility,
+        contentDescription = "Preview file",
+        tint = glass.textSecondary,
+        reduceMotion = reduceMotion
+      )
     }
   }
 }
@@ -884,6 +971,7 @@ private fun DuplicateGroupGlassCard(
         GlassActionButton(
           text = "Keep 1",
           isPrimary = false,
+          compact = true,
           hapticsEnabled = haptics,
           reduceMotion = reduceMotion,
           onClick = onSelectExtras
@@ -918,14 +1006,13 @@ private fun DuplicateGroupGlassCard(
             overflow = TextOverflow.Ellipsis
           )
         }
-        IconButton(onClick = { onPreview(item) }) {
-          Icon(
-            imageVector = Icons.Outlined.Visibility,
-            contentDescription = "Preview copy",
-            tint = glass.textSecondary,
-            modifier = Modifier.size(20.dp)
-          )
-        }
+        TallySpringIconButton(
+          onClick = { onPreview(item) },
+          icon = Icons.Outlined.Visibility,
+          contentDescription = "Preview copy",
+          tint = glass.textSecondary,
+          reduceMotion = reduceMotion
+        )
       }
     }
   }
@@ -1047,6 +1134,7 @@ private fun SimilarPhotoGroupCard(
       GlassActionButton(
         text = "Keep Best",
         isPrimary = false,
+        compact = true,
         hapticsEnabled = haptics,
         reduceMotion = reduceMotion,
         onClick = onKeepBest
@@ -1120,9 +1208,13 @@ private fun BlurryPhotoGlassCard(
           color = glass.warningAmber
         )
       }
-      IconButton(onClick = onPreview) {
-        Icon(Icons.Outlined.Visibility, contentDescription = "Preview", tint = glass.textSecondary)
-      }
+      TallySpringIconButton(
+        onClick = onPreview,
+        icon = Icons.Outlined.Visibility,
+        contentDescription = "Preview",
+        tint = glass.textSecondary,
+        reduceMotion = reduceMotion
+      )
     }
   }
 }
@@ -1165,13 +1257,18 @@ private fun RecycleBinRowCard(
         GlassActionButton(
           text = "Restore",
           isPrimary = false,
+          compact = true,
           hapticsEnabled = haptics,
           reduceMotion = reduceMotion,
           onClick = onRestore
         )
-        IconButton(onClick = onPurge) {
-          Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete forever", tint = glass.dangerRed)
-        }
+        TallySpringIconButton(
+          onClick = onPurge,
+          icon = Icons.Outlined.DeleteOutline,
+          contentDescription = "Delete forever",
+          tint = glass.dangerRed,
+          reduceMotion = reduceMotion
+        )
       }
     }
   }
@@ -1227,7 +1324,7 @@ fun SelectionActionBar(
   val glass = LocalGlassTokens.current
   GlassCard(
     elevated = true,
-    cornerRadius = 26.dp,
+    cornerRadius = 24.dp,
     hapticsEnabled = haptics,
     reduceMotion = reduceMotion,
     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
@@ -1248,20 +1345,37 @@ fun SelectionActionBar(
           style = MaterialTheme.typography.titleMedium,
           color = glass.textPrimary
         )
-        Text(
-          text = FormatUtils.formatBytes(selectedBytes),
+        TallyRollingBytesText(
+          bytes = selectedBytes,
           style = MaterialTheme.typography.bodySmall,
           color = glass.accentBlue,
-          fontWeight = FontWeight.SemiBold
+          fontWeight = FontWeight.SemiBold,
+          reduceMotion = reduceMotion
         )
+        if (isDeleting && totalCount > 0) {
+          Spacer(modifier = Modifier.height(6.dp))
+          TallyCapsuleGauge(
+            fraction = processedCount.toFloat() / totalCount.toFloat(),
+            fillColor = glass.accentCoral,
+            secondaryColor = glass.accentMint,
+            height = 12.dp,
+            reduceMotion = reduceMotion
+          )
+        }
       }
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        IconButton(onClick = onClear, enabled = !isDeleting) {
-          Icon(Icons.Outlined.Close, contentDescription = "Clear selection", tint = glass.textSecondary)
-        }
+        TallySpringIconButton(
+          onClick = onClear,
+          enabled = !isDeleting,
+          icon = Icons.Outlined.Close,
+          contentDescription = "Clear selection",
+          tint = glass.textSecondary,
+          reduceMotion = reduceMotion
+        )
         GlassActionButton(
           text = "Trash",
           isPrimary = false,
+          compact = true,
           enabled = !isDeleting && selectedCount > 0,
           hapticsEnabled = haptics,
           reduceMotion = reduceMotion,
@@ -1271,6 +1385,7 @@ fun SelectionActionBar(
           text = if (isDeleting) "…" else "Clean",
           icon = Icons.Outlined.DeleteOutline,
           isDestructive = true,
+          compact = true,
           enabled = !isDeleting && selectedCount > 0,
           hapticsEnabled = haptics,
           reduceMotion = reduceMotion,

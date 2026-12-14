@@ -13,6 +13,10 @@ import com.nishant.cleanerpro.domain.model.IndexedFileItem
 import com.nishant.cleanerpro.domain.model.SimilarPhotoGroup
 import com.nishant.cleanerpro.domain.model.TreemapSegment
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -21,6 +25,9 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 
 class StorageIntelligenceEngine(private val context: Context) {
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  private val mediaWorkerDispatcher = Dispatchers.IO.limitedParallelism(2)
 
   fun buildTreemapSegments(files: List<IndexedFileItem>): List<TreemapSegment> {
     if (files.isEmpty()) return emptyList()
@@ -95,33 +102,37 @@ class StorageIntelligenceEngine(private val context: Context) {
       .take(180)
       .toList()
 
-    val hashedItems = mutableListOf<Pair<IndexedFileItem, Long>>()
-    val blurryList = mutableListOf<BlurryPhotoCandidate>()
-
-    for (item in imageCandidates) {
-      coroutineContext.ensureActive()
-      val bmp = decodeSmallBitmap(item, targetMaxSide = 96) ?: continue
-      try {
-        val dHash = computeDHash64(bmp)
-        hashedItems.add(item to dHash)
-
-        // Skip screenshots for blur analysis because UI text naturally differs from camera blur
-        if (item.category != FileCategory.SCREENSHOTS) {
-          val sharpness = computeLaplacianVariance(bmp)
-          if (sharpness < 145.0) {
-            blurryList.add(
-              BlurryPhotoCandidate(
-                item = item,
-                sharpnessScore = sharpness,
-                summary = "Low edge sharpness (${sharpness.toInt()}) — possibly out of focus"
-              )
-            )
+    val perPhotoResults = coroutineScope {
+      imageCandidates.map { item ->
+        async(mediaWorkerDispatcher) {
+          coroutineContext.ensureActive()
+          val bmp = decodeSmallBitmap(item, targetMaxSide = 96) ?: return@async null
+          try {
+            val dHash = computeDHash64(bmp)
+            val blurryCandidate = if (item.category != FileCategory.SCREENSHOTS) {
+              val sharpness = computeLaplacianVariance(bmp)
+              if (sharpness < 145.0) {
+                BlurryPhotoCandidate(
+                  item = item,
+                  sharpnessScore = sharpness,
+                  summary = "Low edge sharpness (${sharpness.toInt()}) — possibly out of focus"
+                )
+              } else {
+                null
+              }
+            } else {
+              null
+            }
+            (item to dHash) to blurryCandidate
+          } finally {
+            bmp.recycle()
           }
         }
-      } finally {
-        bmp.recycle()
-      }
+      }.awaitAll().filterNotNull()
     }
+
+    val hashedItems = perPhotoResults.map { it.first }
+    val blurryList = perPhotoResults.mapNotNull { it.second }.toMutableList()
 
     // Cluster similar photos by Hamming distance <= 7
     val used = BooleanArray(hashedItems.size)
@@ -307,19 +318,23 @@ class StorageIntelligenceEngine(private val context: Context) {
   companion object {
     fun computeDHash64(bitmap: Bitmap): Long {
       val scaled = Bitmap.createScaledBitmap(bitmap, 9, 8, true)
+      val pixels = IntArray(9 * 8)
+      scaled.getPixels(pixels, 0, 9, 0, 0, 9, 8)
+      if (scaled !== bitmap) scaled.recycle()
+
       var hash = 0L
       var bit = 0
       for (y in 0 until 8) {
+        val rowOffset = y * 9
         for (x in 0 until 8) {
-          val left = luma(scaled.getPixel(x, y))
-          val right = luma(scaled.getPixel(x + 1, y))
+          val left = luma(pixels[rowOffset + x])
+          val right = luma(pixels[rowOffset + x + 1])
           if (left > right) {
             hash = hash or (1L shl bit)
           }
           bit++
         }
       }
-      if (scaled !== bitmap) scaled.recycle()
       return hash
     }
 
@@ -327,25 +342,28 @@ class StorageIntelligenceEngine(private val context: Context) {
       val scaled = Bitmap.createScaledBitmap(bitmap, 64, 64, true)
       val w = scaled.width
       val h = scaled.height
-      val lum = DoubleArray(w * h)
-      for (y in 0 until h) {
-        for (x in 0 until w) {
-          lum[y * w + x] = luma(scaled.getPixel(x, y)).toDouble()
-        }
-      }
+      val pixels = IntArray(w * h)
+      scaled.getPixels(pixels, 0, w, 0, 0, w, h)
       if (scaled !== bitmap) scaled.recycle()
+
+      val lum = DoubleArray(w * h)
+      for (i in pixels.indices) {
+        lum[i] = luma(pixels[i]).toDouble()
+      }
 
       var sum = 0.0
       var sumSq = 0.0
       var count = 0
       for (y in 1 until (h - 1)) {
+        val row = y * w
         for (x in 1 until (w - 1)) {
+          val idx = row + x
           val lap = (
-            lum[(y - 1) * w + x] +
-              lum[(y + 1) * w + x] +
-              lum[y * w + (x - 1)] +
-              lum[y * w + (x + 1)] -
-              4.0 * lum[y * w + x]
+            lum[idx - w] +
+              lum[idx + w] +
+              lum[idx - 1] +
+              lum[idx + 1] -
+              4.0 * lum[idx]
             )
           val v = abs(lap)
           sum += v
@@ -359,9 +377,9 @@ class StorageIntelligenceEngine(private val context: Context) {
     }
 
     private fun luma(pixel: Int): Int {
-      val r = Color.red(pixel)
-      val g = Color.green(pixel)
-      val b = Color.blue(pixel)
+      val r = (pixel ushr 16) and 0xFF
+      val g = (pixel ushr 8) and 0xFF
+      val b = pixel and 0xFF
       return (r * 30 + g * 59 + b * 11) / 100
     }
   }

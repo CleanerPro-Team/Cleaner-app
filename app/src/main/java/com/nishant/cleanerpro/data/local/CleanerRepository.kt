@@ -2,7 +2,10 @@ package com.nishant.cleanerpro.data.local
 
 import com.nishant.cleanerpro.domain.model.IndexedFileItem
 import com.nishant.cleanerpro.domain.model.SafTreeGrant
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 class CleanerRepository(
@@ -15,19 +18,26 @@ class CleanerRepository(
   private val vaultDao: VaultDao? = null,
   private val favoriteFolderDao: FavoriteFolderDao? = null,
   private val batteryTelemetryDao: BatteryTelemetryDao? = null,
-  private val automationAlertDao: AutomationAlertDao? = null
+  private val automationAlertDao: AutomationAlertDao? = null,
+  private val ramTelemetryDao: RamTelemetryDao? = null
 ) {
-  val latestSession: Flow<ScanSessionEntity?> = scanDao.observeLatestSession()
+  val latestSession: Flow<ScanSessionEntity?> = scanDao.observeLatestSession().distinctUntilChanged()
 
   val indexedFiles: Flow<List<IndexedFileItem>> =
-    scanDao.observeAllIndexedFiles().map { list -> list.map { it.toDomain() } }
+    scanDao.observeAllIndexedFiles()
+      .map { list -> list.map { it.toDomain() } }
+      .flowOn(Dispatchers.Default)
+      .distinctUntilChanged()
 
-  val cleanupHistory: Flow<List<CleanupHistoryEntity>> = cleanupHistoryDao.observeHistory()
+  val cleanupHistory: Flow<List<CleanupHistoryEntity>> =
+    cleanupHistoryDao.observeHistory().distinctUntilChanged()
 
   val safTrees: Flow<List<SafTreeGrant>> =
-    safTreeDao.observeSafTrees().map { list -> list.map { it.toDomain() } }
+    safTreeDao.observeSafTrees()
+      .map { list -> list.map { it.toDomain() } }
+      .distinctUntilChanged()
 
-  val settings: Flow<CleanerSettings> = preferences.settingsFlow
+  val settings: Flow<CleanerSettings> = preferences.settingsFlow.distinctUntilChanged()
 
   val storageSnapshots: Flow<List<StorageSnapshotEntity>>? =
     storageSnapshotDao?.observeSnapshots()
@@ -46,6 +56,9 @@ class CleanerRepository(
 
   val automationAlerts: Flow<List<AutomationAlertEntity>>? =
     automationAlertDao?.observeAlerts()
+
+  val ramHistory: Flow<List<RamTelemetryEntity>>? =
+    ramTelemetryDao?.observeRamHistory()
 
   suspend fun saveScanSnapshot(
     session: ScanSessionEntity,
@@ -76,6 +89,7 @@ class CleanerRepository(
     cleanupHistoryDao.clearHistory()
     storageSnapshotDao?.clearSnapshots()
     batteryTelemetryDao?.clearBatteryHistory()
+    ramTelemetryDao?.clearRamHistory()
     automationAlertDao?.clearAlerts()
   }
 
@@ -135,6 +149,12 @@ class CleanerRepository(
 
   suspend fun recordBatteryTelemetry(entry: BatteryTelemetryEntity) {
     batteryTelemetryDao?.insertTelemetry(entry)
+    batteryTelemetryDao?.trimOldTelemetry(keepCount = 120)
+  }
+
+  suspend fun recordRamTelemetry(entry: RamTelemetryEntity) {
+    ramTelemetryDao?.insertRamTelemetry(entry)
+    ramTelemetryDao?.trimOldRamTelemetry(keepCount = 120)
   }
 
   suspend fun insertAutomationAlert(alert: AutomationAlertEntity) {
@@ -144,6 +164,8 @@ class CleanerRepository(
   suspend fun markAutomationAlertsRead() {
     automationAlertDao?.markAllRead()
   }
+
+  suspend fun incrementLaunchCountAndMigrateSchema() = preferences.incrementLaunchCountAndMigrateSchema()
 
   suspend fun saveLocalAccount(
     name: String,
@@ -156,10 +178,16 @@ class CleanerRepository(
   suspend fun setProfileName(name: String) = preferences.setProfileName(name)
   suspend fun setThemeMode(mode: AppThemeMode) = preferences.setThemeMode(mode)
   suspend fun setHapticsEnabled(enabled: Boolean) = preferences.setHapticsEnabled(enabled)
+  suspend fun setHapticStrength(strength: com.nishant.cleanerpro.domain.model.HapticStrength) = preferences.setHapticStrength(strength)
   suspend fun setSoundEffectsEnabled(enabled: Boolean) = preferences.setSoundEffectsEnabled(enabled)
+  suspend fun setSoundTheme(theme: com.nishant.cleanerpro.domain.model.SoundTheme) = preferences.setSoundTheme(theme)
+  suspend fun setOpeningAnimationEnabled(enabled: Boolean) = preferences.setOpeningAnimationEnabled(enabled)
+  suspend fun setGreetingStyle(style: com.nishant.cleanerpro.domain.model.GreetingStyle) = preferences.setGreetingStyle(style)
   suspend fun setReduceMotion(reduce: Boolean) = preferences.setReduceMotion(reduce)
   suspend fun setRemindersEnabled(enabled: Boolean) = preferences.setRemindersEnabled(enabled)
   suspend fun setReminderIntervalDays(days: Int) = preferences.setReminderIntervalDays(days)
+  suspend fun setReminderTime(hour: Int, minute: Int) = preferences.setReminderTime(hour, minute)
+  suspend fun recordReminderSent(timestampMillis: Long = System.currentTimeMillis()) = preferences.recordReminderSent(timestampMillis)
   suspend fun setBatteryFriendlyScheduling(enabled: Boolean) = preferences.setBatteryFriendlyScheduling(enabled)
   suspend fun setWeeklyReportEnabled(enabled: Boolean) = preferences.setWeeklyReportEnabled(enabled)
   suspend fun setLargeFileAlertEnabled(enabled: Boolean) = preferences.setLargeFileAlertEnabled(enabled)

@@ -59,7 +59,7 @@ class CleanupExecutor(
     val eligible = if (allowProtectedOverride) {
       selectedItems
     } else {
-      selectedItems.filter { it.riskClassification != RiskClassification.PROTECTED }
+      selectedItems.filter { it.riskClassification == RiskClassification.SAFE_CANDIDATE }
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -143,6 +143,8 @@ class CleanupExecutor(
     requestedItems: List<IndexedFileItem>,
     allowProtectedOverride: Boolean,
     alreadyConfirmedMediaItems: List<IndexedFileItem> = emptyList(),
+    detectedCandidatesBytes: Long = 0L,
+    reclaimableCandidatesBytes: Long = 0L,
     onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
   ): CleanupExecutionResult = withContext(Dispatchers.IO) {
     val freeBefore = volumeInspector.primaryFreeBytes()
@@ -154,24 +156,35 @@ class CleanupExecutor(
     val workItems = ArrayList<IndexedFileItem>(requestedItems.size)
 
     for (item in requestedItems) {
+      val isAutoAllowed = allowProtectedOverride || item.riskClassification == RiskClassification.SAFE_CANDIDATE
       when {
-        item.riskClassification == RiskClassification.PROTECTED && !allowProtectedOverride -> {
+        !isAutoAllowed -> {
           immediateOutcomes.add(
             CleanupItemOutcome(
               item = item,
               status = DeletionStatus.SKIPPED,
-              message = "Protected file kept safe."
+              message = "Protected or unverified file kept safe."
             )
           )
           processedCounter.incrementAndGet()
         }
         item.uniqueKey in confirmedSet -> {
+          val localFile = File(item.fullPathOrUri)
+          val stillPresentOnDisk = item.accessSource != AccessSource.SAF_TREE && localFile.exists()
           immediateOutcomes.add(
-            CleanupItemOutcome(
-              item = item,
-              status = DeletionStatus.DELETED,
-              message = "Removed via Android confirmation."
-            )
+            if (stillPresentOnDisk) {
+              CleanupItemOutcome(
+                item = item,
+                status = DeletionStatus.FAILED,
+                message = "File still exists after Android prompt."
+              )
+            } else {
+              CleanupItemOutcome(
+                item = item,
+                status = DeletionStatus.DELETED,
+                message = "Verified removed via Android confirmation."
+              )
+            }
           )
           processedCounter.incrementAndGet()
         }
@@ -194,7 +207,7 @@ class CleanupExecutor(
             val visiblePaths = ArrayList<String>()
 
             for (item in chunk) {
-              val outcome = deleteSingleItemFast(item, bulkMediaIds, visiblePaths)
+              val outcome = deleteSingleItemFast(item, allowProtectedOverride, bulkMediaIds, visiblePaths)
               localOutcomes.add(outcome)
               val done = processedCounter.incrementAndGet()
               if (done % 25 == 0 || done == totalCount) {
@@ -233,17 +246,21 @@ class CleanupExecutor(
       }
     }
 
+    val selectedEligibleBytes = requestedItems
+      .filter { allowProtectedOverride || it.riskClassification == RiskClassification.SAFE_CANDIDATE }
+      .sumOf { it.sizeBytes }
+
     var deletedCount = 0
     var failedCount = 0
     var skippedCount = 0
-    var reclaimedExpectedBytes = 0L
+    var verifiedDeletedBytes = 0L
     val deletedKeys = ArrayList<String>(allOutcomes.size)
 
     for (outcome in allOutcomes) {
       when (outcome.status) {
         DeletionStatus.DELETED -> {
           deletedCount++
-          reclaimedExpectedBytes += outcome.item.sizeBytes
+          verifiedDeletedBytes += outcome.item.sizeBytes
           deletedKeys.add(outcome.item.uniqueKey)
         }
         DeletionStatus.FAILED -> failedCount++
@@ -279,7 +296,7 @@ class CleanupExecutor(
           deletedCount = deletedCount,
           failedCount = failedCount,
           skippedCount = skippedCount,
-          reclaimedExpectedBytes = reclaimedExpectedBytes,
+          reclaimedExpectedBytes = verifiedDeletedBytes,
           storageFreeBeforeBytes = freeBefore,
           storageFreeAfterBytes = freeAfter,
           summaryDetails = summaryText
@@ -294,18 +311,128 @@ class CleanupExecutor(
       deletedCount = deletedCount,
       failedCount = failedCount,
       skippedCount = skippedCount,
-      reclaimedSelectedBytes = reclaimedExpectedBytes,
+      reclaimedSelectedBytes = selectedEligibleBytes,
+      verifiedDeletedBytes = verifiedDeletedBytes,
+      detectedCandidatesBytes = detectedCandidatesBytes,
+      reclaimableCandidatesBytes = reclaimableCandidatesBytes,
       storageFreeBeforeBytes = freeBefore,
       storageFreeAfterBytes = freeAfter,
       outcomes = allOutcomes
     )
   }
 
+  private fun revalidateBeforeDeletion(
+    item: IndexedFileItem,
+    allowProtectedOverride: Boolean,
+    nowMillis: Long = System.currentTimeMillis()
+  ): String? {
+    if (allowProtectedOverride) return null
+
+    if (item.riskClassification != RiskClassification.SAFE_CANDIDATE) {
+      return "Skipped by safety rule: file is not verified safe."
+    }
+
+    if (item.accessSource == AccessSource.DIRECT_FILESYSTEM || item.accessSource == AccessSource.MEDIA_STORE) {
+      val file = File(item.fullPathOrUri)
+      if (!file.exists()) return null
+
+      // Never recursively delete directories; only empty verified cache folders are ever deleted
+      if (file.isDirectory) {
+        if (file.listFiles()?.isNotEmpty() == true) {
+          return "Skipped: folder is no longer empty."
+        }
+        val dirDecision = JunkClassifier.classify(
+          name = file.name,
+          extension = "",
+          parentPath = file.parent ?: item.parentPath,
+          sizeBytes = 0L,
+          modifiedAtMillis = file.lastModified(),
+          mimeType = null,
+          isDirectory = true,
+          largeFileThresholdBytes = Long.MAX_VALUE,
+          oldDownloadThresholdDays = 30,
+          nowMillis = nowMillis
+        )
+        return if (dirDecision.risk != RiskClassification.SAFE_CANDIDATE) {
+          "Skipped: ${dirDecision.reason}"
+        } else {
+          null
+        }
+      }
+
+      // Check canonical parent matches expected directory to block symlink/path drift
+      val expectedParentCanon = runCatching { File(item.parentPath).canonicalPath }.getOrNull()
+      val actualParentCanon = runCatching { file.parentFile?.canonicalPath }.getOrNull()
+      if (expectedParentCanon != null && actualParentCanon != null && expectedParentCanon != actualParentCanon) {
+        return "Skipped: file storage location changed since scan."
+      }
+
+      val liveSize = file.length().coerceAtLeast(0L)
+      if (liveSize != item.sizeBytes) {
+        return "Skipped: file size changed since scan (possibly active)."
+      }
+
+      val liveMod = file.lastModified()
+      if (item.modifiedAtMillis > 0L && liveMod > 0L && liveMod != item.modifiedAtMillis) {
+        return "Skipped: file was modified after scan (possibly active)."
+      }
+
+      val effectiveMod = if (liveMod > 0L) liveMod else item.modifiedAtMillis
+      val headerSig = if (liveSize > 0L) FileSignatureInspector.inspectFileHeader(file) else DetectedSignature.NONE
+      val liveDecision = JunkClassifier.classify(
+        name = file.name,
+        extension = file.extension.ifBlank { item.extension },
+        parentPath = file.parent ?: item.parentPath,
+        sizeBytes = liveSize,
+        modifiedAtMillis = effectiveMod,
+        mimeType = item.mimeType,
+        isDirectory = false,
+        largeFileThresholdBytes = Long.MAX_VALUE,
+        oldDownloadThresholdDays = 30,
+        nowMillis = nowMillis,
+        headerSignature = headerSig
+      )
+      if (liveDecision.risk != RiskClassification.SAFE_CANDIDATE) {
+        return "Skipped by live safety check: ${liveDecision.reason}"
+      }
+      return null
+    }
+
+    // Re-run classifier rules for SAF entries
+    val safDecision = JunkClassifier.classify(
+      name = item.name,
+      extension = item.extension,
+      parentPath = item.parentPath,
+      sizeBytes = item.sizeBytes,
+      modifiedAtMillis = item.modifiedAtMillis,
+      mimeType = item.mimeType,
+      isDirectory = item.isDirectory,
+      largeFileThresholdBytes = Long.MAX_VALUE,
+      oldDownloadThresholdDays = 30,
+      nowMillis = nowMillis
+    )
+    return if (safDecision.risk != RiskClassification.SAFE_CANDIDATE) {
+      "Skipped by live safety check: ${safDecision.reason}"
+    } else {
+      null
+    }
+  }
+
   private fun deleteSingleItemFast(
     item: IndexedFileItem,
+    allowProtectedOverride: Boolean,
     bulkMediaIdsToPurge: MutableList<String>,
     visiblePathsToScan: MutableList<String>
   ): CleanupItemOutcome {
+    val revalidationError = revalidateBeforeDeletion(item, allowProtectedOverride)
+    if (revalidationError != null) {
+      return CleanupItemOutcome(
+        item = item,
+        status = DeletionStatus.SKIPPED,
+        message = revalidationError
+      )
+    }
+
     val (status, message) = try {
       when (item.accessSource) {
         AccessSource.DIRECT_FILESYSTEM -> {

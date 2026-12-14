@@ -1,0 +1,627 @@
+---
+reference_asset:
+  type: image
+  url: "https://assets.ripplix.com/prompt-sheets/3b57a5d1-578c-4ff9-8539-0f654589711e.mp4.png"
+  usage: visual-reference
+component_id: splash-onboarding-hero
+display_name: CleanerPro Splash Onboarding Hero
+category: auto-advancing-carousel
+one_line: Multi-step interactive intro card that transitions into a phone-cleaning onboarding hero with floating cleaning badges and dual action buttons.
+source_clip: "Mobile App Onboarding — 70 frames @ 10fps, 7.0s, 390px"
+stack: [react>=18, typescript, tailwind>=3]
+required_packages: ["motion", "lucide-react"]
+optional_packages: []
+portable_variant: yes
+portable_variant_needs_js: yes
+file_count: 1
+render_mode: client
+ssr_safe: yes
+touches_global_scroll: no
+renders_page_chrome: no
+content_is_props: yes
+accessibility: full
+provenance: reconstructed-from-video
+confidence: "Stage durations measured to 100ms bounds at 10fps; mascot floating paths and button states reconstructed; character illustration artwork abstracted into vector graphics."
+---
+
+# Reference Asset
+
+**Visual Reference:**
+[https://assets.ripplix.com/prompt-sheets/3b57a5d1-578c-4ff9-8539-0f654589711e.mp4.png](https://assets.ripplix.com/prompt-sheets/3b57a5d1-578c-4ff9-8539-0f654589711e.mp4.png)
+
+Use this image as the visual reference for the implementation.
+
+The reference image should be used to understand:
+
+- Visual composition
+- Layout and proportions
+- Spacing
+- Visual hierarchy
+- Media positioning
+- Container treatment
+- Overall visual presentation
+- Relationship between visual elements
+
+The reference image is supplementary to the written implementation specification.
+
+Preserve all functionality, interaction behavior, animation behavior, timing, technical requirements, dependencies, and implementation constraints from the original specification.
+
+Do not invent functionality that is not supported by the original implementation specification.
+
+Use the reference image to improve visual fidelity while preserving the documented implementation behavior. Adapt the colors, mascot, icons, and copy to match the CleanerPro phone-cleaning brand.
+
+# CleanerPro Splash Onboarding Hero
+
+## AGENT: do these in order
+
+1. Review **Scope boundary** to understand what stays inside the component viewport versus what belongs to the outer host layout.
+2. Read **Mechanism** and note the step state machine transitions and floating element physics.
+3. Check **Environment check** to confirm `motion` and `lucide-react` availability.
+4. Implement **Variant A** strictly in a single self-contained file.
+5. Verify your implementation against **Acceptance checks** and **Failure modes**.
+6. Review **Safe to change** for styling adjustments before shipping.
+
+## Scope boundary
+
+| Belongs in this component | Belongs in the page |
+| :--- | :--- |
+| Mobile frame container with rounded corners and aspect ratio | Outer web page background and layout centering |
+| Multi-stage splash sequence with auto-advance and skip triggers | Native mobile status bar and OS bottom indicator |
+| Floating cleaning-icon badge orbital animations | User authentication routing and back-end scan logic |
+| Primary ("Start Cleaning") and Secondary ("Scan My Phone") CTA buttons | Persistent application navigation and storage permissions |
+
+All title text, subtitles, CTA button labels, and floating badge items are customizable via props.
+
+## What the user sees
+
+The user observes a mobile splash card sequence set against a vibrant cyan background. In the initial steps, a friendly phone mascot reacts and interacts with floating cleaning elements in a dynamic story sequence.
+
+After the intro sequence finishes, or upon tapping, the screen slides cleanly to an onboarding landing state. A smartphone mascot with expressive eyes sits at the center, surrounded by four floating cleaning icon tiles (`sparkles`, `droplets`, `shield`, `zap`) that bob with gentle independent floating loops.
+
+Below the mascot, a bold headline and supporting subtitle introduce CleanerPro. At the bottom of the card, a prominent primary button and a secondary outline button invite user action.
+
+## Mechanism
+
+- **Stage Orchestration**: An internal step counter (`0` to `N`) controls sequence progression. The final landing view activates upon completion.
+- **Floating Badge Physics**: The 4 orbital badges compute individual sine-wave floating offsets using staggered CSS/Motion springs with infinite `y` translation oscillations between `-6px` and `+6px`.
+- **Entrance Transition**: The landing screen elements (mascot, badges, copy, buttons) enter via an upward slide-and-fade stagger (`y: 20` to `y: 0`, `opacity: 0` to `1`) over 400ms.
+- **Interactive Button States**: Primary button features a 3D tactile press down (`translateY(2px)`) with active drop-shadow reduction.
+
+### Invariants
+
+- The mascot container must maintain a fixed aspect ratio or relative sizing so floating badges never overlap headline text on narrow mobile widths.
+- Floating badge loops must use `repeat: Infinity` with `repeatType: "reverse"` to prevent visual jumps.
+- Motion hooks must gracefully degrade to static layouts when `prefers-reduced-motion` is active.
+
+## Environment check
+
+| Check | If yes | If no |
+| :--- | :--- | :--- |
+| Is `motion` installed? | Import `motion`, `AnimatePresence` from `"motion/react"` | Use Variant B or install `motion` |
+| Does `@/lib/utils` export `cn`? | Use `cn(...)` for class merging | Fall back to template literals |
+| Are `lucide-react` icons available? | Import icons for badges | Use inline SVGs |
+
+## Variant A — with `motion`
+
+```bash
+npm install motion lucide-react
+```
+
+```tsx
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { Sparkles, Droplets, ShieldCheck, Zap } from 'lucide-react';
+
+// ─── Motion Constants (derived from 10fps clip decode) ───
+// Entrance duration: frames 50-54, measured ~400ms
+const ENTRANCE_TRANSITION = {
+  type: 'spring',
+  stiffness: 320,
+  damping: 28,
+  mass: 0.8,
+};
+
+// Floating icon bobbing: ~2000ms loop period
+const FLOAT_TRANSITION_BASE = {
+  duration: 2.2,
+  repeat: Infinity,
+  repeatType: 'reverse' as const,
+  ease: 'easeInOut',
+};
+
+// ─── Types ───
+
+export interface FloatingBadgeItem {
+  id: string;
+  icon: 'sparkles' | 'droplets' | 'shield' | 'zap';
+  bgColor: string;
+  textColor: string;
+  position: {
+    top?: string;
+    bottom?: string;
+    left?: string;
+    right?: string;
+  };
+  delay: number;
+}
+
+export interface SplashOnboardingHeroProps {
+  /** Application title displayed on the landing screen */
+  title?: string;
+  /** Subtitle or value proposition lines */
+  subtitleLines?: string[];
+  /** Label for the main call to action button */
+  primaryActionLabel?: string;
+  /** Label for the secondary action button */
+  secondaryActionLabel?: string;
+  /** Callback fired when primary button is clicked */
+  onPrimaryAction?: () => void;
+  /** Callback fired when secondary button is clicked */
+  onSecondaryAction?: () => void;
+  /** Whether to auto-play intro slides or go directly to landing */
+  skipIntro?: boolean;
+}
+
+// ─── Default Data ───
+
+const DEFAULT_BADGES: FloatingBadgeItem[] = [
+  {
+    id: 'badge-sparkles',
+    icon: 'sparkles',
+    bgColor: 'bg-cyan-400',
+    textColor: 'text-white',
+    position: { top: '0px', left: '16px' },
+    delay: 0,
+  },
+  {
+    id: 'badge-droplets',
+    icon: 'droplets',
+    bgColor: 'bg-emerald-400',
+    textColor: 'text-white',
+    position: { top: '8px', right: '16px' },
+    delay: 0.4,
+  },
+  {
+    id: 'badge-shield',
+    icon: 'shield',
+    bgColor: 'bg-indigo-300',
+    textColor: 'text-white',
+    position: { bottom: '16px', left: '4px' },
+    delay: 0.8,
+  },
+  {
+    id: 'badge-zap',
+    icon: 'zap',
+    bgColor: 'bg-sky-400',
+    textColor: 'text-white',
+    position: { bottom: '8px', right: '8px' },
+    delay: 1.2,
+  },
+];
+
+// ─── Component ───
+
+export default function SplashOnboardingHero({
+  title = 'CleanerPro',
+  subtitleLines = ['Deep clean your phone.', 'Fast. Safe. Effortless.'],
+  primaryActionLabel = 'START CLEANING',
+  secondaryActionLabel = 'SCAN MY PHONE',
+  onPrimaryAction,
+  onSecondaryAction,
+  skipIntro = false,
+}: SplashOnboardingHeroProps) {
+  const [step, setStep] = useState<number>(skipIntro ? 2 : 0);
+  const shouldReduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    if (skipIntro) return;
+
+    // Sequence auto-advance: Step 0 (0-2s) -> Step 1 (2-4.5s) -> Landing (Step 2)
+    const timer1 = setTimeout(() => setStep(1), 2200);
+    const timer2 = setTimeout(() => setStep(2), 4800);
+
+    return () => {
+      clearTimeout(timer1);
+      clearTimeout(timer2);
+    };
+  }, [skipIntro]);
+
+  const renderBadgeIcon = (icon: FloatingBadgeItem['icon']) => {
+    switch (icon) {
+      case 'sparkles':
+        return <Sparkles className="w-5 h-5 stroke-" />;
+      case 'droplets':
+        return <Droplets className="w-5 h-5 stroke-" />;
+      case 'shield':
+        return <ShieldCheck className="w-5 h-5 stroke-" />;
+      case 'zap':
+        return <Zap className="w-5 h-5 stroke-" />;
+    }
+  };
+
+  return (
+    <div className="relative w-full max-w-[380px] h-[720px] mx-auto bg-cyan-500 rounded-[44px] overflow-hidden shadow-2xl border-4 border-cyan-400/40 select-none flex flex-col font-sans">
+      <AnimatePresence mode="wait">
+        {step < 2 ? (
+          // ─── Introductory Splash Sequence ───
+          <motion.div
+            key="splash-screen"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, y: -40 }}
+            transition={{ duration: 0.4 }}
+            className="flex-1 flex flex-col items-center justify-center p-6 text-center text-white relative cursor-pointer"
+            onClick={() => setStep(2)}
+            role="region"
+            aria-label="CleanerPro Introduction Animation"
+          >
+            {/* Phone Mascot Center Illustration */}
+            <motion.div
+              animate={
+                shouldReduceMotion
+                  ? {}
+                  : {
+                      scale: [0.9, 1.05, 1],
+                      rotate: [0, -3, 3, 0],
+                    }
+              }
+              transition={{ duration: 1.2, ease: 'easeOut' }}
+              className="relative w-36 h-60 bg-slate-900 rounded-[34px] border-4 border-slate-700 shadow-2xl flex items-center justify-center"
+            >
+              {/* Screen */}
+              <div className="w-[84%] h-[88%] bg-cyan-50 rounded-[24px] flex flex-col items-center justify-center">
+                {/* Eyes */}
+                <div className="flex gap-4 mb-2">
+                  <div className="w-8 h-10 bg-white rounded-full flex items-center justify-center shadow-inner">
+                    <div className="w-4 h-5 bg-cyan-950 rounded-full" />
+                  </div>
+                  <div className="w-8 h-10 bg-white rounded-full flex items-center justify-center shadow-inner">
+                    <div className="w-4 h-5 bg-cyan-950 rounded-full" />
+                  </div>
+                </div>
+                {/* Smile */}
+                <div className="w-8 h-4 border-b-4 border-cyan-500 rounded-b-full" />
+              </div>
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.3 }}
+              className="mt-8 space-y-2"
+            >
+              <h2 className="text-2xl font-black tracking-tight text-white drop-shadow-sm">
+                {step === 0 ? 'Welcome!' : 'A Cleaner Phone'}
+              </h2>
+              <p className="text-sm font-medium text-cyan-100">Tap anywhere to skip</p>
+            </motion.div>
+          </motion.div>
+        ) : (
+          // ─── Landing Onboarding Screen ───
+          <motion.div
+            key="landing-screen"
+            initial={{ opacity: 0, y: 30 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={ENTRANCE_TRANSITION}
+            className="flex-1 bg-white rounded-t-[36px] mt-12 flex flex-col items-center justify-between p-6 shadow-inner"
+            role="region"
+            aria-label="CleanerPro Onboarding Landing"
+          >
+            {/* Character & Floating Badges Area */}
+            <div className="relative w-64 h-56 mt-4 flex items-center justify-center">
+              {/* Floating Badges */}
+              {DEFAULT_BADGES.map((badge) => (
+                <motion.div
+                  key={badge.id}
+                  style={{
+                    position: 'absolute',
+                    top: badge.position.top,
+                    bottom: badge.position.bottom,
+                    left: badge.position.left,
+                    right: badge.position.right,
+                  }}
+                  initial={shouldReduceMotion ? {} : { y: 0 }}
+                  animate={
+                    shouldReduceMotion
+                      ? {}
+                      : {
+                          y: [-5, 5],
+                          rotate: [-4, 4],
+                        }
+                  }
+                  transition={{
+                    ...FLOAT_TRANSITION_BASE,
+                    delay: badge.delay,
+                  }}
+                  className={`w-11 h-11 rounded-2xl ${badge.bgColor} ${badge.textColor} flex items-center justify-center shadow-md border-2 border-white/60 pointer-events-none`}
+                >
+                  {renderBadgeIcon(badge.icon)}
+                </motion.div>
+              ))}
+
+              {/* Central Phone Mascot */}
+              <motion.div
+                animate={
+                  shouldReduceMotion
+                    ? {}
+                    : {
+                        y: [-3, 3],
+                      }
+                }
+                transition={{
+                  duration: 2.5,
+                  repeat: Infinity,
+                  repeatType: 'reverse',
+                  ease: 'easeInOut',
+                }}
+                className="w-28 h-44 bg-slate-900 rounded-[26px] border-4 border-slate-700 shadow-xl flex flex-col items-center justify-center relative z-10"
+              >
+                {/* Mascot Screen */}
+                <div className="w-[82%] h-[88%] bg-cyan-50 rounded-[18px] flex flex-col items-center justify-center">
+                  {/* Mascot Eyes */}
+                  <div className="flex gap-3 mb-1">
+                    <div className="w-6 h-8 bg-white rounded-full flex items-center justify-center shadow-inner">
+                      <div className="w-3.5 h-4 bg-cyan-950 rounded-full" />
+                    </div>
+                    <div className="w-6 h-8 bg-white rounded-full flex items-center justify-center shadow-inner">
+                      <div className="w-3.5 h-4 bg-cyan-950 rounded-full" />
+                    </div>
+                  </div>
+                  {/* Mascot Smile */}
+                  <div className="w-6 h-3 border-b-4 border-cyan-500 rounded-b-full" />
+                </div>
+              </motion.div>
+            </div>
+
+            {/* Typography Section */}
+            <div className="text-center space-y-2 max-w-[280px]">
+              <h1 className="text-3xl font-extrabold text-cyan-600 tracking-tight">
+                {title}
+              </h1>
+              <div className="text-neutral-500 font-semibold text-base leading-snug">
+                {subtitleLines.map((line, idx) => (
+                  <p key={idx}>{line}</p>
+                ))}
+              </div>
+            </div>
+
+            {/* CTA Action Buttons */}
+            <div className="w-full space-y-3 mb-2">
+              <button
+                type="button"
+                onClick={onPrimaryAction}
+                className="w-full py-4 bg-cyan-600 hover:bg-cyan-500 active:translate-y-0.5 active:shadow-sm text-white font-black text-sm tracking-widest rounded-2xl shadow-[0_4px_0_0_#0e7490] transition-all focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300"
+              >
+                {primaryActionLabel}
+              </button>
+              <button
+                type="button"
+                onClick={onSecondaryAction}
+                className="w-full py-4 bg-white hover:bg-neutral-50 active:translate-y-0.5 active:shadow-sm text-cyan-600 border-2 border-neutral-200 hover:border-neutral-300 font-black text-sm tracking-widest rounded-2xl shadow-[0_3px_0_0_#e5e5e5] transition-all focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-200"
+              >
+                {secondaryActionLabel}
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* iOS Home Indicator Mock */}
+      <div className="w-full h-6 flex items-center justify-center bg-white">
+        <div className="w-32 h-1 bg-neutral-800 rounded-full" />
+      </div>
+    </div>
+  );
+}
+```
+
+## Variant B — zero dependencies
+
+```tsx
+import React from 'react';
+
+export interface ZeroDepSplashOnboardingProps {
+  title?: string;
+  subtitleLines?: string[];
+  primaryActionLabel?: string;
+  secondaryActionLabel?: string;
+  onPrimaryAction?: () => void;
+  onSecondaryAction?: () => void;
+}
+
+export default function ZeroDepSplashOnboarding({
+  title = 'CleanerPro',
+  subtitleLines = ['Deep clean your phone.', 'Fast. Safe. Effortless.'],
+  primaryActionLabel = 'START CLEANING',
+  secondaryActionLabel = 'SCAN MY PHONE',
+  onPrimaryAction,
+  onSecondaryAction,
+}: ZeroDepSplashOnboardingProps) {
+  return (
+    <div className="relative w-full max-w-[380px] h-[720px] mx-auto bg-cyan-500 rounded-[44px] overflow-hidden shadow-2xl border-4 border-cyan-400/40 select-none flex flex-col font-sans">
+      <style>{`
+        @keyframes bobbing-a {
+          0%, 100% { transform: translateY(0px) rotate(0deg); }
+          50% { transform: translateY(-8px) rotate(-3deg); }
+        }
+        @keyframes bobbing-b {
+          0%, 100% { transform: translateY(0px) rotate(0deg); }
+          50% { transform: translateY(8px) rotate(4deg); }
+        }
+        .anim-bob-a { animation: bobbing-a 2.4s ease-in-out infinite; }
+        .anim-bob-b { animation: bobbing-b 2.8s ease-in-out infinite; }
+      `}</style>
+
+      <div className="flex-1 bg-white rounded-t-[36px] mt-12 flex flex-col items-center justify-between p-6 shadow-inner">
+        {/* Badges Area */}
+        <div className="relative w-64 h-56 mt-4 flex items-center justify-center">
+          <div className="anim-bob-a absolute top-0 left-4 w-11 h-11 rounded-2xl bg-cyan-400 text-white font-bold flex items-center justify-center shadow-md">
+            ✦
+          </div>
+          <div className="anim-bob-b absolute top-2 right-4 w-11 h-11 rounded-2xl bg-emerald-400 text-white font-bold flex items-center justify-center shadow-md">
+            ◌
+          </div>
+          <div className="anim-bob-b absolute bottom-4 left-1 w-11 h-11 rounded-2xl bg-indigo-300 text-white font-bold flex items-center justify-center shadow-md">
+            ✓
+          </div>
+          <div className="anim-bob-a absolute bottom-2 right-2 w-11 h-11 rounded-2xl bg-sky-400 text-white font-bold flex items-center justify-center shadow-md">
+            ⚡
+          </div>
+
+          {/* Central Character */}
+          <div className="anim-bob-a w-28 h-44 bg-slate-900 rounded-[26px] border-4 border-slate-700 shadow-xl flex items-center justify-center z-10">
+            <div className="w-[82%] h-[88%] bg-cyan-50 rounded-[18px] flex flex-col items-center justify-center">
+              <div className="flex gap-3 mb-1">
+                <div className="w-6 h-8 bg-white rounded-full flex items-center justify-center">
+                  <div className="w-3.5 h-4 bg-cyan-950 rounded-full" />
+                </div>
+                <div className="w-6 h-8 bg-white rounded-full flex items-center justify-center">
+                  <div className="w-3.5 h-4 bg-cyan-950 rounded-full" />
+                </div>
+              </div>
+              <div className="w-6 h-3 border-b-4 border-cyan-500 rounded-b-full" />
+            </div>
+          </div>
+        </div>
+
+        {/* Copy */}
+        <div className="text-center space-y-2 max-w-[280px]">
+          <h1 className="text-3xl font-extrabold text-cyan-600 tracking-tight">
+            {title}
+          </h1>
+          <div className="text-neutral-500 font-semibold text-base leading-snug">
+            {subtitleLines.map((line, idx) => (
+              <p key={idx}>{line}</p>
+            ))}
+          </div>
+        </div>
+
+        {/* Buttons */}
+        <div className="w-full space-y-3 mb-2">
+          <button
+            type="button"
+            onClick={onPrimaryAction}
+            className="w-full py-4 bg-cyan-600 hover:bg-cyan-500 active:translate-y-0.5 text-white font-black text-sm tracking-widest rounded-2xl shadow-[0_4px_0_0_#0e7490] transition-transform"
+          >
+            {primaryActionLabel}
+          </button>
+          <button
+            type="button"
+            onClick={onSecondaryAction}
+            className="w-full py-4 bg-white hover:bg-neutral-50 active:translate-y-0.5 text-cyan-600 border-2 border-neutral-200 font-black text-sm tracking-widest rounded-2xl shadow-[0_3px_0_0_#e5e5e5] transition-transform"
+          >
+            {secondaryActionLabel}
+          </button>
+        </div>
+      </div>
+
+      <div className="w-full h-6 flex items-center justify-center bg-white">
+        <div className="w-32 h-1 bg-neutral-800 rounded-full" />
+      </div>
+    </div>
+  );
+}
+```
+
+## Demo
+
+```tsx
+import React from 'react';
+import SplashOnboardingHero from './SplashOnboardingHero';
+
+export default function Demo() {
+  return (
+    <main className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+      <SplashOnboardingHero
+        title="CleanerPro"
+        subtitleLines={['Deep clean your phone.', 'Fast. Safe. Effortless.']}
+        primaryActionLabel="START CLEANING"
+        secondaryActionLabel="SCAN MY PHONE"
+        onPrimaryAction={() => alert('Starting phone cleaning!')}
+        onSecondaryAction={() => alert('Opening phone scan!')}
+      />
+    </main>
+  );
+}
+```
+
+## Data contract
+
+```typescript
+export interface FloatingBadgeItem {
+  id: string; // Unique identifier for the badge
+  icon: 'sparkles' | 'droplets' | 'shield' | 'zap'; // Cleaning symbol identifier
+  bgColor: string; // Tailwind background color class
+  textColor: string; // Tailwind text color class
+  position: {
+    top?: string; // CSS absolute positioning offset
+    bottom?: string;
+    left?: string;
+    right?: string;
+  };
+  delay: number; // Stagger offset in seconds
+}
+```
+
+| Input state | Expected component behavior |
+| :--- | :--- |
+| `subtitleLines` is empty array | Suppresses subtitle block without breaking spacing |
+| Very long `title` string | Wraps naturally with responsive text sizing |
+| `skipIntro={true}` | Immediately mounts the final landing view without intro splash |
+
+## Props
+
+| Prop | Type | Default | Range | Effect |
+| :--- | :--- | :--- | :--- | :--- |
+| `title` | `string` | `"CleanerPro"` | 1–40 chars | Main heading text |
+| `subtitleLines` | `string[]` | `["Deep clean your phone.", "Fast. Safe. Effortless."]` | 0–4 items | Multi-line description |
+| `primaryActionLabel` | `string` | `"START CLEANING"` | 1–30 chars | Text on primary button |
+| `secondaryActionLabel` | `string` | `"SCAN MY PHONE"` | 1–40 chars | Text on secondary button |
+| `skipIntro` | `boolean` | `false` | `true \| false` | Bypass initial intro story |
+
+## Acceptance checks
+
+1. On load with `skipIntro=false`, the splash story screen displays.
+2. Clicking the splash story area advances directly to the landing screen.
+3. The landing screen enters with an upward slide and opacity fade.
+4. All four floating cleaning badges bob independently without snapping.
+5. The central phone mascot oscillates subtly on a vertical spring loop.
+6. Primary CTA button has a 3D tactile press state with 4px drop shadow.
+7. Secondary CTA button displays clean outline styling and tactile click feedback.
+8. Enabling `prefers-reduced-motion` halts all continuous loops.
+9. Interactive buttons are focusable via keyboard tab index with a visible ring.
+10. The component maintains fixed mobile dimensions without horizontal scrollbars.
+
+## Failure modes
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| Floating badges jump abruptly | Missing `repeatType: "reverse"` in motion config | Add `repeatType: "reverse"` to transition |
+| Layout jumps during intro transition | Missing `mode="wait"` on `AnimatePresence` | Ensure `AnimatePresence mode="wait"` wraps steps |
+| Subtitle overlaps mascot | Absolute position offsets placed relative to root | Wrap mascot and badges inside dedicated relative parent |
+
+## Do not
+
+- Do not set global viewport scroll locks on the page from within this component.
+- Do not animate non-GPU properties like `top`, `bottom`, `width`, or `height` for floating loops; use `transform` (`y`, `x`, `rotate`).
+- Do not omit accessibility labels on clickable non-text splash panels.
+
+## Safe to change
+
+The brand colors (`bg-cyan-500`, `bg-slate-900`, button accents), mascot dimensions, typography font family, and button label texts can be freely customized to match CleanerPro branding.
+
+## Do not change without re-testing
+
+The `AnimatePresence mode="wait"` orchestration, the relative layout positioning container for the mascot and floating badges, and the reduced-motion fallback gates must be preserved.
+
+## Placement
+
+Place this component centered inside an onboarding route, modal dialog, or full-height mobile page container. The host container should provide sufficient vertical height (`min-h-[740px]` recommended).
+
+## Known gaps
+
+- The exact multi-character story animation from the original video is abstracted into a streamlined introductory phone-mascot sequence.
+- Sampling rate at 10fps bounds discrete step timings to ±100ms.
+- Reconstructed from screen recording analysis and adapted for reusable web delivery.

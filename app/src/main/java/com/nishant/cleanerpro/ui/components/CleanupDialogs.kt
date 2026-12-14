@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,8 +83,10 @@ import com.nishant.cleanerpro.domain.model.CleanupExecutionResult
 import com.nishant.cleanerpro.domain.model.ExifMetadataInfo
 import com.nishant.cleanerpro.domain.model.IndexedFileItem
 import com.nishant.cleanerpro.domain.model.RiskClassification
+import com.nishant.cleanerpro.domain.model.SoundTheme
 import com.nishant.cleanerpro.engine.FileThumbnailResolver
 import com.nishant.cleanerpro.engine.FormatUtils
+import com.nishant.cleanerpro.engine.HapticFeedbackEngine
 import com.nishant.cleanerpro.engine.SoundFeedbackEngine
 import com.nishant.cleanerpro.engine.StorageIntelligenceEngine
 import com.nishant.cleanerpro.engine.ThumbnailKind
@@ -103,22 +106,23 @@ fun CleanupReviewBottomSheet(
   onConfirm: (allowProtectedOverride: Boolean) -> Unit
 ) {
   val glass = LocalGlassTokens.current
-  val protectedCount = remember(items) {
-    items.count { it.riskClassification == RiskClassification.PROTECTED }
+  val sensory = LocalSensoryFeedback.current
+  val nonSafeCount = remember(items) {
+    items.count { it.riskClassification != RiskClassification.SAFE_CANDIDATE }
   }
   var allowProtectedOverride by remember { mutableStateOf(false) }
   val eligibleCount = remember(items, allowProtectedOverride) {
-    items.count { allowProtectedOverride || it.riskClassification != RiskClassification.PROTECTED }
+    items.count { allowProtectedOverride || it.riskClassification == RiskClassification.SAFE_CANDIDATE }
   }
   val totalBytes = remember(items, allowProtectedOverride) {
-    items.filter { allowProtectedOverride || it.riskClassification != RiskClassification.PROTECTED }
+    items.filter { allowProtectedOverride || it.riskClassification == RiskClassification.SAFE_CANDIDATE }
       .sumOf { it.sizeBytes }
   }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     containerColor = glass.surfaceWhite,
-    shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
+    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
   ) {
     Column(
       modifier = Modifier
@@ -126,18 +130,18 @@ fun CleanupReviewBottomSheet(
         .padding(horizontal = 20.dp, vertical = 8.dp)
     ) {
       Text(
-        text = "Clean ${FormatUtils.formatBytes(totalBytes)}?",
+        text = "Review Files • Clean ${FormatUtils.formatBytes(totalBytes)}?",
         style = MaterialTheme.typography.headlineSmall,
         color = glass.textPrimary
       )
       Spacer(modifier = Modifier.height(4.dp))
       Text(
-        text = "$eligibleCount item(s) selected. Removed files cannot be recovered unless backed up elsewhere.",
+        text = "$eligibleCount verified item(s) ready to clean. Every file is re-checked on storage right before deletion.",
         style = MaterialTheme.typography.bodyMedium,
         color = glass.textSecondary
       )
 
-      if (protectedCount > 0) {
+      if (nonSafeCount > 0) {
         Spacer(modifier = Modifier.height(12.dp))
         GlassCard(modifier = Modifier.fillMaxWidth()) {
           Row(
@@ -152,19 +156,22 @@ fun CleanupReviewBottomSheet(
             )
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = "$protectedCount protected personal file(s)",
+                text = "$nonSafeCount protected or unverified file(s)",
                 style = MaterialTheme.typography.titleMedium,
                 color = glass.textPrimary
               )
               Text(
-                text = "Turn this on only if you definitely want to delete your personal photos or documents too.",
+                text = "Personal photos, documents, APKs, archives, and unknown files are skipped unless you turn this override on.",
                 style = MaterialTheme.typography.bodySmall,
                 color = glass.textSecondary
               )
             }
             Switch(
               checked = allowProtectedOverride,
-              onCheckedChange = { allowProtectedOverride = it }
+              onCheckedChange = { checked ->
+                sensory?.toggle(checked)
+                allowProtectedOverride = checked
+              }
             )
           }
         }
@@ -174,16 +181,23 @@ fun CleanupReviewBottomSheet(
       LazyColumn(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(max = 220.dp),
+          .heightIn(max = 300.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
-        items(items.take(60), key = { it.uniqueKey }) { item ->
+        items(items.take(80), key = { it.uniqueKey }) { item ->
+          val typeLabel = if (item.isDirectory) {
+            "Empty Folder"
+          } else if (item.extension.isNotBlank()) {
+            "${item.category.label} (.${item.extension.uppercase()})"
+          } else {
+            item.category.label
+          }
           Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
           ) {
-            FileThumbnailTile(item = item, size = 38.dp)
+            FileThumbnailTile(item = item, size = 40.dp)
             Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = item.name,
@@ -194,9 +208,24 @@ fun CleanupReviewBottomSheet(
                 overflow = TextOverflow.Ellipsis
               )
               Text(
-                text = if (item.isDirectory) "Empty folder" else FormatUtils.formatBytes(item.sizeBytes),
+                text = item.fullPathOrUri,
+                style = MaterialTheme.typography.labelSmall,
+                color = glass.textTertiary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+              )
+              Spacer(modifier = Modifier.height(2.dp))
+              Text(
+                text = "$typeLabel • ${if (item.isDirectory) "Empty folder" else FormatUtils.formatBytes(item.sizeBytes)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = glass.textSecondary
+              )
+              Text(
+                text = item.riskReason,
+                style = MaterialTheme.typography.labelSmall,
+                color = glass.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
               )
             }
             RiskBadge(risk = item.riskClassification)
@@ -204,10 +233,10 @@ fun CleanupReviewBottomSheet(
           Spacer(modifier = Modifier.height(6.dp))
           HorizontalDivider(color = glass.hairline)
         }
-        if (items.size > 60) {
+        if (items.size > 80) {
           item {
             Text(
-              text = "+ ${items.size - 60} more selected files",
+              text = "+ ${items.size - 80} more selected files",
               style = MaterialTheme.typography.bodySmall,
               color = glass.textSecondary,
               modifier = Modifier.padding(vertical = 4.dp)
@@ -252,12 +281,14 @@ fun CleanupVerificationDialog(
   result: CleanupExecutionResult,
   hapticsEnabled: Boolean = true,
   soundEffectsEnabled: Boolean = true,
+  soundTheme: SoundTheme = SoundTheme.CRISP_GLASS,
   reduceMotion: Boolean = false,
   onDismiss: () -> Unit
 ) {
   val glass = LocalGlassTokens.current
   val context = LocalContext.current
   val haptics = LocalHapticFeedback.current
+  val sensory = LocalSensoryFeedback.current
 
   val badgeScale = remember { Animatable(if (reduceMotion) 1f else 0.25f) }
   val rippleProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
@@ -269,20 +300,28 @@ fun CleanupVerificationDialog(
   LaunchedEffect(result) {
     if (reduceMotion) {
       if (result.deletedCount > 0) {
-        SoundFeedbackEngine.playPaymentStyleSuccessChime(context, soundEffectsEnabled)
+        if (sensory != null) sensory.cleanupSuccess()
+        else SoundFeedbackEngine.playPaymentStyleSuccessChime(context, soundEffectsEnabled, soundTheme)
       }
       showDetails = true
       return@LaunchedEffect
     }
 
-    // Play the crisp payment verification sound just as the circle lands & tick starts
+    // Play the crisp payment verification sound & haptic just as the circle lands & tick starts
     launch {
       delay(220L)
       if (result.deletedCount > 0) {
-        SoundFeedbackEngine.playPaymentStyleSuccessChime(context, soundEffectsEnabled)
-      }
-      if (hapticsEnabled) {
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (sensory != null) {
+          sensory.cleanupSuccess()
+        } else {
+          SoundFeedbackEngine.playPaymentStyleSuccessChime(context, soundEffectsEnabled, soundTheme)
+          if (hapticsEnabled) {
+            HapticFeedbackEngine.pulseSuccessDouble(context, true)
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+          }
+        }
+      } else if (hapticsEnabled) {
+        sensory?.tap(accent = false) ?: haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
       }
     }
 
@@ -331,12 +370,12 @@ fun CleanupVerificationDialog(
     label = "spin_deg"
   )
 
-  val displayedBytes = (result.reclaimedSelectedBytes * byteCountProgress.value).toLong()
+  val displayedBytes = (result.verifiedDeletedBytes * byteCountProgress.value).toLong()
 
   AlertDialog(
     onDismissRequest = onDismiss,
     containerColor = glass.surfaceWhite,
-    shape = RoundedCornerShape(34.dp),
+    shape = RoundedCornerShape(24.dp),
     title = null,
     text = {
       Column(
@@ -468,11 +507,11 @@ fun CleanupVerificationDialog(
             Spacer(modifier = Modifier.height(10.dp))
             Text(
               text = if (result.deletedCount > 0) {
-                "${FormatUtils.formatBytes(displayedBytes)} freed"
+                "${FormatUtils.formatBinaryBytes(displayedBytes)} verified deleted"
               } else {
                 "Nothing removed"
               },
-              style = MaterialTheme.typography.headlineMedium,
+              style = MaterialTheme.typography.headlineSmall,
               color = glass.textPrimary,
               textAlign = TextAlign.Center,
               fontWeight = FontWeight.Bold
@@ -480,25 +519,32 @@ fun CleanupVerificationDialog(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
               text = if (result.deletedCount > 0) {
-                "Safely verified and removed from your storage."
+                buildString {
+                  append("${result.deletedCount} of ${result.requestedCount} selected confirmed removed.")
+                  if (result.measuredStorageDeltaBytes > 0L) {
+                    append(" OS free delta: +${FormatUtils.formatBinaryBytes(result.measuredStorageDeltaBytes)}.")
+                  }
+                }
               } else {
-                "Selected items were kept safe or skipped."
+                "Selected items were protected, skipped, or kept in place."
               },
-              style = MaterialTheme.typography.bodyMedium,
+              style = MaterialTheme.typography.bodySmall,
               color = glass.textSecondary,
               textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Row(
               modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(glass.surfaceSoft)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .border(1.25.dp, glass.hairlineStrong, RoundedCornerShape(16.dp))
+                .padding(horizontal = 12.dp, vertical = 12.dp),
               horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-              MiniResultStat("Cleaned", "${result.deletedCount}")
-              MiniResultStat("Free Now", FormatUtils.formatStorageBytes(result.storageFreeAfterBytes))
+              MiniResultStat("Deleted", "${result.deletedCount}")
+              MiniResultStat("Selected", FormatUtils.formatBinaryBytes(result.reclaimedSelectedBytes))
+              MiniResultStat("Free Now", FormatUtils.formatBinaryBytes(result.storageFreeAfterBytes))
               if (result.skippedCount > 0 || result.failedCount > 0) {
                 MiniResultStat("Kept", "${result.skippedCount + result.failedCount}")
               }
@@ -588,7 +634,7 @@ fun OriginalPreviewBottomSheet(
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     containerColor = glass.surfaceWhite,
-    shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
+    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
   ) {
     Column(
       modifier = Modifier
@@ -659,8 +705,9 @@ fun OriginalPreviewBottomSheet(
           modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = 140.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(glass.surfaceSoft)
+            .border(1.dp, glass.hairline, RoundedCornerShape(14.dp))
             .padding(12.dp)
         ) {
           Text(

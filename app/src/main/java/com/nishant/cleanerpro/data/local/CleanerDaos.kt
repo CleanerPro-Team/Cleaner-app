@@ -49,7 +49,7 @@ interface ScanDao {
   ): Long {
     clearIndexedFiles()
     val id = insertSession(session)
-    val chunked = files.map { it.copy(sessionId = id) }.chunked(250)
+    val chunked = files.map { it.copy(sessionId = id) }.chunked(500)
     for (batch in chunked) {
       insertFiles(batch)
     }
@@ -86,7 +86,7 @@ interface SafTreeDao {
 
 @Dao
 interface StorageSnapshotDao {
-  @Query("SELECT * FROM storage_snapshots ORDER BY timestampMillis ASC LIMIT 60")
+  @Query("SELECT * FROM storage_snapshots ORDER BY timestampMillis DESC LIMIT 60")
   fun observeSnapshots(): Flow<List<StorageSnapshotEntity>>
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -146,8 +146,26 @@ interface BatteryTelemetryDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertTelemetry(entry: BatteryTelemetryEntity)
 
+  @Query("DELETE FROM battery_telemetry WHERE id NOT IN (SELECT id FROM battery_telemetry ORDER BY timestampMillis DESC LIMIT :keepCount)")
+  suspend fun trimOldTelemetry(keepCount: Int = 120)
+
   @Query("DELETE FROM battery_telemetry")
   suspend fun clearBatteryHistory()
+}
+
+@Dao
+interface RamTelemetryDao {
+  @Query("SELECT * FROM ram_telemetry ORDER BY timestampMillis DESC LIMIT 60")
+  fun observeRamHistory(): Flow<List<RamTelemetryEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertRamTelemetry(entry: RamTelemetryEntity)
+
+  @Query("DELETE FROM ram_telemetry WHERE id NOT IN (SELECT id FROM ram_telemetry ORDER BY timestampMillis DESC LIMIT :keepCount)")
+  suspend fun trimOldRamTelemetry(keepCount: Int = 120)
+
+  @Query("DELETE FROM ram_telemetry")
+  suspend fun clearRamHistory()
 }
 
 @Dao

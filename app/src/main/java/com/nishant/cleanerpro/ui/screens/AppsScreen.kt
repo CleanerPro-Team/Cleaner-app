@@ -30,9 +30,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -62,6 +60,8 @@ import com.nishant.cleanerpro.ui.CleanerUiState
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
 import com.nishant.cleanerpro.ui.components.SkeletonGlassRow
+import com.nishant.cleanerpro.ui.components.TallyFilterChip
+import com.nishant.cleanerpro.ui.components.TallySpringIconButton
 import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -137,9 +137,14 @@ fun AppsScreen(
               color = glass.textSecondary
             )
           }
-          IconButton(onClick = onLoadApps, modifier = Modifier.testTag("refresh_apps_button")) {
-            Icon(Icons.Outlined.Refresh, contentDescription = "Refresh apps", tint = glass.textPrimary)
-          }
+          TallySpringIconButton(
+            onClick = onLoadApps,
+            icon = Icons.Outlined.Refresh,
+            contentDescription = "Refresh apps",
+            tint = glass.textPrimary,
+            reduceMotion = reduceMotion,
+            modifier = Modifier.testTag("refresh_apps_button")
+          )
         }
       }
 
@@ -151,18 +156,22 @@ fun AppsScreen(
           leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = glass.textSecondary) },
           trailingIcon = {
             if (searchQuery.isNotEmpty()) {
-              IconButton(onClick = { searchQuery = "" }) {
-                Icon(Icons.Outlined.Close, contentDescription = "Clear search", tint = glass.textSecondary)
-              }
+              TallySpringIconButton(
+                onClick = { searchQuery = "" },
+                icon = Icons.Outlined.Close,
+                contentDescription = "Clear search",
+                tint = glass.textSecondary,
+                reduceMotion = reduceMotion
+              )
             }
           },
           singleLine = true,
-          shape = RoundedCornerShape(22.dp),
+          shape = RoundedCornerShape(18.dp),
           colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = glass.glassCard,
             unfocusedContainerColor = glass.glassCard,
             focusedBorderColor = glass.accentBlue,
-            unfocusedBorderColor = glass.hairline
+            unfocusedBorderColor = glass.hairlineStrong
           ),
           modifier = Modifier.fillMaxWidth()
         )
@@ -171,10 +180,11 @@ fun AppsScreen(
       item {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           items(AppSortMode.entries) { mode ->
-            FilterChip(
+            TallyFilterChip(
               selected = sortMode == mode,
-              onClick = { sortMode = mode },
-              label = { Text(mode.label) }
+              label = mode.label,
+              reduceMotion = reduceMotion,
+              onClick = { sortMode = mode }
             )
           }
         }
@@ -209,6 +219,7 @@ fun AppsScreen(
               GlassActionButton(
                 text = "Allow",
                 isPrimary = false,
+                compact = true,
                 hapticsEnabled = haptics,
                 reduceMotion = reduceMotion,
                 onClick = onRequestUsageAccess
@@ -370,29 +381,29 @@ private fun AppRowCard(
 
       Row {
         if (app.sensitivePermissions.isNotEmpty()) {
-          IconButton(onClick = { showPermissions = !showPermissions }) {
-            Icon(
-              imageVector = Icons.Outlined.Info,
-              contentDescription = "Inspect permissions",
-              tint = if (showPermissions) glass.accentBlue else glass.textSecondary
-            )
-          }
-        }
-        IconButton(onClick = onOpenDetails) {
-          Icon(
-            imageVector = Icons.Outlined.Settings,
-            contentDescription = "Manage app storage and cache",
-            tint = glass.textSecondary
+          TallySpringIconButton(
+            onClick = { showPermissions = !showPermissions },
+            icon = Icons.Outlined.Info,
+            contentDescription = "Inspect permissions",
+            tint = if (showPermissions) glass.accentBlue else glass.textSecondary,
+            reduceMotion = reduceMotion
           )
         }
+        TallySpringIconButton(
+          onClick = onOpenDetails,
+          icon = Icons.Outlined.Settings,
+          contentDescription = "Manage app storage and cache",
+          tint = glass.textSecondary,
+          reduceMotion = reduceMotion
+        )
         if (!app.isSystemApp) {
-          IconButton(onClick = onUninstall) {
-            Icon(
-              imageVector = Icons.Outlined.DeleteOutline,
-              contentDescription = "Uninstall app",
-              tint = glass.dangerRed
-            )
-          }
+          TallySpringIconButton(
+            onClick = onUninstall,
+            icon = Icons.Outlined.DeleteOutline,
+            contentDescription = "Uninstall app",
+            tint = glass.dangerRed,
+            reduceMotion = reduceMotion
+          )
         }
       }
     }

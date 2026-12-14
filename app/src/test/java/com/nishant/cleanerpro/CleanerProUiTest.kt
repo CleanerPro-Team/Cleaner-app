@@ -20,8 +20,14 @@ class CleanerProUiTest {
   val composeRule = createAndroidComposeRule<MainActivity>()
 
   @Test
-  fun `onboarding skips cleanly and navigates across all 5 Luma Glass tabs`() {
+  fun `hero splash transitions to landing, skips onboarding, and navigates across all 5 tabs`() {
     composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hero_splash_skip").performClick()
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("start_cleaning_button").assertIsDisplayed().performClick()
+    composeRule.waitForIdle()
+
     composeRule.onNodeWithTag("skip_onboarding_button").performClick()
     composeRule.waitForIdle()
 
@@ -45,8 +51,6 @@ class CleanerProUiTest {
 
     composeRule.onNodeWithTag("nav_home").performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("home_ai_button").performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithText("AI Storage Assistant").assertIsDisplayed()
+    composeRule.onNodeWithTag("deep_scan_button").assertIsDisplayed()
   }
 }

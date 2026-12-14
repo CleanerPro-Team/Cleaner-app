@@ -18,8 +18,8 @@ enum class FileCategory(val label: String) {
 }
 
 enum class RiskClassification(val label: String) {
-  SAFE_CANDIDATE("Safe to Clean"),
-  REVIEW_REQUIRED("Review First"),
+  SAFE_CANDIDATE("Verified Safe"),
+  REVIEW_REQUIRED("Review Required"),
   PROTECTED("Protected")
 }
 
@@ -39,6 +39,9 @@ data class StorageVolumeInfo(
   val totalBytes: Long,
   val freeBytes: Long,
   val usedBytes: Long,
+  val reservedBytes: Long = 0L,
+  val hardwareNominalBytes: Long? = null,
+  val mountState: String = "mounted",
   val measurementSource: String
 )
 
@@ -58,7 +61,10 @@ data class IndexedFileItem(
   val riskClassification: RiskClassification,
   val riskReason: String,
   val sha256Hash: String? = null,
-  val cleanupScore: Int = 0
+  val cleanupScore: Int = 0,
+  val confidencePercent: Int = 50,
+  val confidenceLabel: String = "Medium",
+  val detectionSource: String = "Rules"
 )
 
 data class DuplicateGroup(
@@ -203,6 +209,9 @@ data class CleanupExecutionResult(
   val failedCount: Int,
   val skippedCount: Int,
   val reclaimedSelectedBytes: Long,
+  val verifiedDeletedBytes: Long = reclaimedSelectedBytes,
+  val detectedCandidatesBytes: Long = 0L,
+  val reclaimableCandidatesBytes: Long = 0L,
   val storageFreeBeforeBytes: Long,
   val storageFreeAfterBytes: Long,
   val outcomes: List<CleanupItemOutcome>
@@ -214,6 +223,11 @@ data class CleanupExecutionResult(
 data class DeviceIntelligenceSnapshot(
   val ramTotalBytes: Long,
   val ramAvailBytes: Long,
+  val ramUsedBytes: Long = (ramTotalBytes - ramAvailBytes).coerceAtLeast(0L),
+  val ramThresholdBytes: Long = 0L,
+  val ramPressurePercent: Int = 0,
+  val ramStatusLabel: String = "Healthy",
+  val ramAdvertisedTierLabel: String = "",
   val isLowMemory: Boolean,
   val cpuCores: Int,
   val cpuHardware: String,

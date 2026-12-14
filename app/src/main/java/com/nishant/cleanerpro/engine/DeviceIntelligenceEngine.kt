@@ -14,6 +14,66 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Calendar
+import kotlin.math.roundToInt
+
+data class ComputedRamMetrics(
+  val totalBytes: Long,
+  val availBytes: Long,
+  val usedBytes: Long,
+  val thresholdBytes: Long,
+  val pressurePercent: Int,
+  val statusLabel: String,
+  val advertisedTierLabel: String
+)
+
+object RamMath {
+  private val standardRamTiersGb = listOf(1, 2, 3, 4, 6, 8, 12, 16, 24, 32)
+
+  fun computeMetrics(
+    totalBytes: Long,
+    availBytes: Long,
+    thresholdBytes: Long,
+    isLowMemory: Boolean
+  ): ComputedRamMetrics {
+    val safeTotal = totalBytes.coerceAtLeast(0L)
+    val safeAvail = availBytes.coerceIn(0L, safeTotal)
+    val safeUsed = (safeTotal - safeAvail).coerceAtLeast(0L)
+    val safeThreshold = thresholdBytes.coerceIn(0L, safeTotal)
+    val pressurePct = if (safeTotal > 0L) {
+      ((safeUsed.toDouble() / safeTotal.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+    } else {
+      0
+    }
+    val status = when {
+      safeTotal <= 0L -> "Unavailable"
+      isLowMemory || safeAvail <= safeThreshold -> "Low Memory"
+      pressurePct >= 85 -> "High Pressure"
+      pressurePct >= 65 -> "Moderate"
+      else -> "Healthy"
+    }
+    val tierGb = inferAdvertisedTierGb(safeTotal)
+    val tierLabel = if (tierGb != null) {
+      "$tierGb GB physical tier (OS reserves GPU/modem)"
+    } else {
+      "Kernel-accessible RAM"
+    }
+    return ComputedRamMetrics(
+      totalBytes = safeTotal,
+      availBytes = safeAvail,
+      usedBytes = safeUsed,
+      thresholdBytes = safeThreshold,
+      pressurePercent = pressurePct,
+      statusLabel = status,
+      advertisedTierLabel = tierLabel
+    )
+  }
+
+  fun inferAdvertisedTierGb(kernelTotalBytes: Long): Int? {
+    if (kernelTotalBytes <= 0L) return null
+    val giB = kernelTotalBytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+    return standardRamTiersGb.firstOrNull { tier -> giB <= tier + 0.35 }
+  }
+}
 
 class DeviceIntelligenceEngine(
   private val context: Context,
@@ -25,6 +85,15 @@ class DeviceIntelligenceEngine(
       val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
       val memInfo = ActivityManager.MemoryInfo()
       am?.getMemoryInfo(memInfo)
+
+      val procMemTotalBytes = if (memInfo.totalMem <= 0L) readProcMemTotalBytes() else 0L
+      val effectiveTotalRam = if (memInfo.totalMem > 0L) memInfo.totalMem else procMemTotalBytes
+      val ramMetrics = RamMath.computeMetrics(
+        totalBytes = effectiveTotalRam,
+        availBytes = memInfo.availMem,
+        thresholdBytes = memInfo.threshold,
+        isLowMemory = memInfo.lowMemory
+      )
 
       val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
       val abis = Build.SUPPORTED_ABIS.joinToString(", ").ifBlank { "ARM64" }
@@ -88,8 +157,13 @@ class DeviceIntelligenceEngine(
       }
 
       DeviceIntelligenceSnapshot(
-        ramTotalBytes = memInfo.totalMem,
-        ramAvailBytes = memInfo.availMem,
+        ramTotalBytes = ramMetrics.totalBytes,
+        ramAvailBytes = ramMetrics.availBytes,
+        ramUsedBytes = ramMetrics.usedBytes,
+        ramThresholdBytes = ramMetrics.thresholdBytes,
+        ramPressurePercent = ramMetrics.pressurePercent,
+        ramStatusLabel = ramMetrics.statusLabel,
+        ramAdvertisedTierLabel = ramMetrics.advertisedTierLabel,
         isLowMemory = memInfo.lowMemory,
         cpuCores = cores,
         cpuHardware = cpuHw,
@@ -112,6 +186,16 @@ class DeviceIntelligenceEngine(
         storageFreePercent = freePct
       )
     }
+
+  private fun readProcMemTotalBytes(): Long {
+    return runCatching {
+      val line = File("/proc/meminfo").takeIf { it.canRead() }
+        ?.useLines { lines -> lines.firstOrNull { it.startsWith("MemTotal:") } }
+        ?: return@runCatching 0L
+      val kb = line.replace(Regex("[^0-9]"), "").toLongOrNull() ?: 0L
+      kb * 1024L
+    }.getOrDefault(0L)
+  }
 
   private fun readCpuHardwareLabel(): String {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

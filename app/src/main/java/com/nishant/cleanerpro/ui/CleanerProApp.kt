@@ -11,21 +11,38 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,8 +57,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -49,9 +65,13 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,12 +79,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,20 +102,27 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import com.nishant.cleanerpro.AppContainer
+import com.nishant.cleanerpro.data.local.CleanerSettings
+import com.nishant.cleanerpro.data.remote.signOutFirebase
 import com.nishant.cleanerpro.ui.components.CleanupReviewBottomSheet
 import com.nishant.cleanerpro.ui.components.CleanupVerificationDialog
 import com.nishant.cleanerpro.ui.components.LiquidGlassBackground
+import com.nishant.cleanerpro.ui.components.LocalSensoryFeedback
 import com.nishant.cleanerpro.ui.components.OriginalPreviewBottomSheet
 import com.nishant.cleanerpro.ui.components.SmartScanOrbModal
-import com.nishant.cleanerpro.ui.screens.AiAssistantScreen
+import com.nishant.cleanerpro.ui.components.rememberSensoryFeedbackController
 import com.nishant.cleanerpro.ui.screens.AppLockScreen
+import com.nishant.cleanerpro.ui.screens.AuthScreen
 import com.nishant.cleanerpro.ui.screens.CleanCategoryFilter
 import com.nishant.cleanerpro.ui.screens.CleanScreen
 import com.nishant.cleanerpro.ui.screens.DashboardScreen
 import com.nishant.cleanerpro.ui.screens.FilesScreen
+import com.nishant.cleanerpro.ui.screens.FullHeroOpeningExperience
 import com.nishant.cleanerpro.ui.screens.OnboardingFlow
-import com.nishant.cleanerpro.ui.screens.QuickLaunchSplash
 import com.nishant.cleanerpro.ui.screens.SettingsScreen
 import com.nishant.cleanerpro.ui.screens.SuiteHubScreen
 import com.nishant.cleanerpro.ui.screens.SuiteSection
@@ -115,18 +151,94 @@ fun CleanerProApp(
   skipLaunchSplash: Boolean = false
 ) {
   val context = LocalContext.current
-  val viewModel: CleanerViewModel = viewModel(
-    factory = CleanerViewModel.factory(context, container)
+  val localSettings by container.preferences.settingsFlow.collectAsStateWithLifecycle(
+    initialValue = CleanerSettings()
   )
-  val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val auth = remember { Firebase.auth }
+  var currentUser by remember { mutableStateOf(auth.currentUser) }
+  DisposableEffect(auth) {
+    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+      currentUser = firebaseAuth.currentUser
+    }
+    auth.addAuthStateListener(listener)
+    onDispose { auth.removeAuthStateListener(listener) }
+  }
 
-  CleanerProTheme(themeMode = state.settings.themeMode) {
-    CleanerProShell(
-      container = container,
-      viewModel = viewModel,
-      state = state,
-      skipLaunchSplash = skipLaunchSplash
-    )
+  var showSplash by rememberSaveable { mutableStateOf(!skipLaunchSplash) }
+  var pendingScanOnSignIn by rememberSaveable { mutableStateOf(false) }
+
+  val preAuthSensory = rememberSensoryFeedbackController(
+    hapticsEnabled = localSettings.hapticsEnabled,
+    hapticStrength = localSettings.hapticStrength,
+    soundEffectsEnabled = localSettings.soundEffectsEnabled,
+    soundTheme = localSettings.soundTheme
+  )
+
+  CleanerProTheme(themeMode = localSettings.themeMode) {
+    val user = currentUser
+    if (user == null) {
+      val primaryVol = remember { container.volumeInspector.inspectVolumes().firstOrNull() }
+      CompositionLocalProvider(LocalSensoryFeedback provides preAuthSensory) {
+        LiquidGlassBackground(reduceMotion = localSettings.reduceMotion) {
+          if (showSplash) {
+            FullHeroOpeningExperience(
+              profileName = localSettings.profileName,
+              freeStorageBytes = primaryVol?.freeBytes ?: 0L,
+              totalStorageBytes = primaryVol?.totalBytes ?: 0L,
+              reduceMotion = localSettings.reduceMotion,
+              skipIntroSlides = !localSettings.openingAnimationEnabled,
+              greetingStyle = localSettings.greetingStyle,
+              goalFreeGb = localSettings.storageGoalFreeGb,
+              safeJunkBytes = 0L,
+              variantSeed = localSettings.launchCount,
+              onStartCleaning = { showSplash = false },
+              onScanMyPhone = {
+                pendingScanOnSignIn = true
+                showSplash = false
+              }
+            )
+          } else {
+            AuthScreen(
+              reduceMotion = localSettings.reduceMotion,
+              onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+            )
+          }
+        }
+      }
+    } else {
+      val uid = user.uid
+      key(uid) {
+        val viewModel: CleanerViewModel = viewModel(
+          key = uid,
+          factory = CleanerViewModel.factory(context, container, uid)
+        )
+        val state by viewModel.uiState.collectAsStateWithLifecycle()
+        val credentialManager = remember(context) { CredentialManager.create(context) }
+        val signOutScope = rememberCoroutineScope()
+
+        LaunchedEffect(uid, pendingScanOnSignIn, state.settings.hasCompletedOnboarding) {
+          if (pendingScanOnSignIn && state.settings.hasCompletedOnboarding) {
+            pendingScanOnSignIn = false
+            viewModel.startDeepScan(quickCleanAfter = false)
+          }
+        }
+
+        CleanerProShell(
+          container = container,
+          viewModel = viewModel,
+          state = state,
+          initialShowSplash = showSplash,
+          onSplashDismissed = { showSplash = false },
+          onSignOut = {
+            signOutFirebase(
+              credentialManager = credentialManager,
+              scope = signOutScope,
+              onSignOutComplete = { currentUser = Firebase.auth.currentUser }
+            )
+          }
+        )
+      }
+    }
   }
 }
 
@@ -135,7 +247,9 @@ private fun CleanerProShell(
   container: AppContainer,
   viewModel: CleanerViewModel,
   state: CleanerUiState,
-  skipLaunchSplash: Boolean
+  initialShowSplash: Boolean,
+  onSplashDismissed: () -> Unit,
+  onSignOut: () -> Unit
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -144,10 +258,28 @@ private fun CleanerProShell(
   val currentRoute = backStackEntry?.destination?.route ?: "home"
   val snackbarHostState = remember { SnackbarHostState() }
 
-  var showSplash by rememberSaveable { mutableStateOf(!skipLaunchSplash) }
+  var showSplash by rememberSaveable { mutableStateOf(initialShowSplash) }
+  var replaySplashRequested by rememberSaveable { mutableStateOf(false) }
   var forceShowOnboarding by rememberSaveable { mutableStateOf(false) }
+  var pendingScanAfterOnboarding by rememberSaveable { mutableStateOf(false) }
   var cleanCategoryKey by rememberSaveable { mutableStateOf(CleanCategoryFilter.TOP_PICKS.key) }
   var suiteSectionKey by rememberSaveable { mutableStateOf(SuiteSection.APPS.key) }
+
+  val sensory = rememberSensoryFeedbackController(
+    hapticsEnabled = state.settings.hapticsEnabled,
+    hapticStrength = state.settings.hapticStrength,
+    soundEffectsEnabled = state.settings.soundEffectsEnabled,
+    soundTheme = state.settings.soundTheme
+  )
+
+  var wasScanning by remember { mutableStateOf(false) }
+  LaunchedEffect(state.scanProgress.isScanning, state.scanProgress.phase) {
+    val scanningNow = state.scanProgress.isScanning
+    if (wasScanning && !scanningNow && state.scanProgress.phase == "Done") {
+      sensory.scanComplete()
+    }
+    wasScanning = scanningNow
+  }
 
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     viewModel.refreshEnvironment()
@@ -295,16 +427,38 @@ private fun CleanerProShell(
     }
   }
 
-  LiquidGlassBackground(reduceMotion = state.settings.reduceMotion) {
-    if (showSplash) {
-      QuickLaunchSplash(
-        profileName = state.settings.profileName,
-        freeStorageBytes = state.freeStorageBytes,
-        totalStorageBytes = state.totalStorageBytes,
-        reduceMotion = state.settings.reduceMotion,
-        onFinished = { showSplash = false }
-      )
-    } else if (!state.settings.hasCompletedOnboarding || forceShowOnboarding) {
+  CompositionLocalProvider(LocalSensoryFeedback provides sensory) {
+    LiquidGlassBackground(reduceMotion = state.settings.reduceMotion) {
+      // Hero app opening animation is permanent on every launch (and on Replay from Settings)
+      val shouldShowSplash = showSplash || replaySplashRequested
+      if (shouldShowSplash) {
+        FullHeroOpeningExperience(
+          profileName = state.settings.profileName,
+          freeStorageBytes = state.freeStorageBytes,
+          totalStorageBytes = state.totalStorageBytes,
+          reduceMotion = state.settings.reduceMotion,
+          skipIntroSlides = !state.settings.openingAnimationEnabled,
+          greetingStyle = state.settings.greetingStyle,
+          goalFreeGb = state.settings.storageGoalFreeGb,
+          safeJunkBytes = state.safeCandidates.sumOf { it.sizeBytes },
+          variantSeed = state.settings.launchCount,
+          onStartCleaning = {
+            showSplash = false
+            replaySplashRequested = false
+            onSplashDismissed()
+          },
+          onScanMyPhone = {
+            showSplash = false
+            replaySplashRequested = false
+            onSplashDismissed()
+            if (state.settings.hasCompletedOnboarding && !forceShowOnboarding) {
+              viewModel.startDeepScan(quickCleanAfter = false)
+            } else {
+              pendingScanAfterOnboarding = true
+            }
+          }
+        )
+      } else if (!state.settings.hasCompletedOnboarding || forceShowOnboarding) {
       OnboardingFlow(
         settings = state.settings,
         permissions = state.permissions,
@@ -319,6 +473,10 @@ private fun CleanerProShell(
         onFinish = {
           forceShowOnboarding = false
           viewModel.completeOnboarding()
+          if (pendingScanAfterOnboarding) {
+            pendingScanAfterOnboarding = false
+            viewModel.startDeepScan(quickCleanAfter = false)
+          }
         }
       )
     } else if (state.settings.appLockEnabled && !state.isAppUnlocked) {
@@ -332,8 +490,15 @@ private fun CleanerProShell(
 
         Scaffold(
           containerColor = Color.Transparent,
-          contentWindowInsets = WindowInsets.safeDrawing,
-          snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+          contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+          snackbarHost = {
+            SnackbarHost(
+              hostState = snackbarHostState,
+              modifier = Modifier
+                .navigationBarsPadding()
+                .padding(bottom = if (isExpandedWidth) 12.dp else 86.dp)
+            )
+          }
         ) { innerPadding ->
           Row(
             modifier = Modifier
@@ -368,7 +533,6 @@ private fun CleanerProShell(
                       suiteSectionKey = sectionKey
                       navigateTopLevel("apps")
                     },
-                    onOpenAiAssistant = { navigateTopLevel("assistant") },
                     onOpenSettings = { navigateTopLevel("settings") }
                   )
                 }
@@ -438,22 +602,6 @@ private fun CleanerProShell(
                     onAddSafFolder = ::openSafeSafPicker
                   )
                 }
-                composable("assistant") {
-                  AiAssistantScreen(
-                    state = state,
-                    isExpandedWidth = isExpandedWidth,
-                    onSendMessage = viewModel::sendAiMessage,
-                    onRetryLast = viewModel::retryLastAiMessage,
-                    onClearChat = viewModel::clearAiChat,
-                    onQuickCleanSafe = viewModel::quickCleanSafeNow,
-                    onStartDeepScan = { viewModel.startDeepScan(quickCleanAfter = false) },
-                    onOpenCleanCategory = { categoryKey ->
-                      cleanCategoryKey = categoryKey
-                      navigateTopLevel("clean")
-                    },
-                    onPreviewItem = viewModel::openPreview
-                  )
-                }
                 composable("apps") {
                   SuiteHubScreen(
                     state = state,
@@ -510,11 +658,18 @@ private fun CleanerProShell(
                     onClearLocalAccount = viewModel::clearLocalAccount,
                     onSetThemeMode = viewModel::setThemeMode,
                     onSetHapticsEnabled = viewModel::setHapticsEnabled,
+                    onSetHapticStrength = viewModel::setHapticStrength,
                     onSetSoundEffectsEnabled = viewModel::setSoundEffectsEnabled,
+                    onSetSoundTheme = viewModel::setSoundTheme,
+                    onSetOpeningAnimationEnabled = viewModel::setOpeningAnimationEnabled,
+                    onSetGreetingStyle = viewModel::setGreetingStyle,
                     onSetReduceMotion = viewModel::setReduceMotion,
                     onToggleReminders = viewModel::setRemindersEnabled,
                     onSetReminderIntervalDays = viewModel::setReminderIntervalDays,
+                    onSetReminderTime = viewModel::setReminderTime,
                     onSendTestNotification = viewModel::sendTestReminderNotification,
+                    onSetLargeFileThresholdMb = viewModel::setLargeFileThresholdMb,
+                    onSetOldDownloadDays = viewModel::setOldDownloadDays,
                     onSetScreenshotAgeDays = viewModel::setScreenshotAgeDays,
                     onToggleIncludeEmptyDirs = viewModel::setIncludeEmptyDirs,
                     onAddSafFolder = ::openSafeSafPicker,
@@ -526,7 +681,10 @@ private fun CleanerProShell(
                     onExportBackup = { exportBackupLauncher.launch("cleaner_pro_backup.json") },
                     onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                     onClearLocalHistory = viewModel::clearAllLocalHistory,
-                    onReopenOnboarding = { forceShowOnboarding = true }
+                    onReopenOnboarding = { forceShowOnboarding = true },
+                    onReplayOpeningAnimation = { replaySplashRequested = true },
+                    onSyncCloudNow = viewModel::syncCloudProfileNow,
+                    onSignOut = onSignOut
                   )
                 }
               }
@@ -538,7 +696,7 @@ private fun CleanerProShell(
                   modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
                 )
               }
             }
@@ -547,44 +705,46 @@ private fun CleanerProShell(
       }
     }
 
-    // Full-screen Smart Scan Orb Modal
-    AnimatedVisibility(
-      visible = state.scanProgress.isScanning,
-      enter = fadeIn() + slideInVertically { it / 8 },
-      exit = fadeOut() + slideOutVertically { it / 8 }
-    ) {
-      SmartScanOrbModal(
-        progress = state.scanProgress,
-        reduceMotion = state.settings.reduceMotion,
-        onCancel = viewModel::cancelScan
+      // Full-screen Smart Scan Orb Modal
+      AnimatedVisibility(
+        visible = state.scanProgress.isScanning,
+        enter = fadeIn() + slideInVertically { it / 8 },
+        exit = fadeOut() + slideOutVertically { it / 8 }
+      ) {
+        SmartScanOrbModal(
+          progress = state.scanProgress,
+          reduceMotion = state.settings.reduceMotion,
+          onCancel = viewModel::cancelScan
+        )
+      }
+    }
+
+    state.previewItem?.let { item ->
+      OriginalPreviewBottomSheet(
+        item = item,
+        onDismiss = viewModel::closePreview,
+        onDelete = { toDelete -> viewModel.requestCleanupReview(listOf(toDelete)) }
       )
     }
-  }
 
-  state.previewItem?.let { item ->
-    OriginalPreviewBottomSheet(
-      item = item,
-      onDismiss = viewModel::closePreview,
-      onDelete = { toDelete -> viewModel.requestCleanupReview(listOf(toDelete)) }
-    )
-  }
+    state.pendingDeletionItems?.let { items ->
+      CleanupReviewBottomSheet(
+        items = items,
+        onDismiss = viewModel::dismissCleanupReview,
+        onConfirm = { allowProtected -> viewModel.confirmAndExecuteCleanup(allowProtected) }
+      )
+    }
 
-  state.pendingDeletionItems?.let { items ->
-    CleanupReviewBottomSheet(
-      items = items,
-      onDismiss = viewModel::dismissCleanupReview,
-      onConfirm = { allowProtected -> viewModel.confirmAndExecuteCleanup(allowProtected) }
-    )
-  }
-
-  state.lastCleanupResult?.let { result ->
-    CleanupVerificationDialog(
-      result = result,
-      hapticsEnabled = state.settings.hapticsEnabled,
-      soundEffectsEnabled = state.settings.soundEffectsEnabled,
-      reduceMotion = state.settings.reduceMotion,
-      onDismiss = viewModel::dismissCleanupResult
-    )
+    state.lastCleanupResult?.let { result ->
+      CleanupVerificationDialog(
+        result = result,
+        hapticsEnabled = state.settings.hapticsEnabled,
+        soundEffectsEnabled = state.settings.soundEffectsEnabled,
+        soundTheme = state.settings.soundTheme,
+        reduceMotion = state.settings.reduceMotion,
+        onDismiss = viewModel::dismissCleanupResult
+      )
+    }
   }
 }
 
@@ -595,41 +755,113 @@ private fun GlassFloatingBottomBar(
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
-  val shape = RoundedCornerShape(32.dp)
+  val sensory = LocalSensoryFeedback.current
+  val shape = RoundedCornerShape(24.dp)
   Surface(
     modifier = modifier
+      .widthIn(max = 520.dp)
       .fillMaxWidth()
-      .shadow(14.dp, shape, ambientColor = Color(0x16111114)),
+      .height(68.dp)
+      .shadow(10.dp, shape, ambientColor = Color(0x18000000)),
     shape = shape,
     color = glass.glassNav,
-    border = BorderStroke(1.dp, glass.hairline)
+    border = BorderStroke(glass.borderWidth, glass.hairlineStrong)
   ) {
-    NavigationBar(
-      containerColor = Color.Transparent,
-      tonalElevation = 0.dp,
-      windowInsets = WindowInsets(0, 0, 0, 0)
+    Row(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(horizontal = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
       TopDestinations.forEach { dest ->
-        val selected = currentRoute == dest.route
-        NavigationBarItem(
-          selected = selected,
-          onClick = { onNavigate(dest.route) },
-          icon = {
-            Icon(
-              imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-              contentDescription = dest.label,
-              tint = if (selected) glass.accentBlue else glass.textTertiary
-            )
+        val isSelected = currentRoute == dest.route
+        val activeAccent = if (dest.route == "clean") glass.accentCoral else glass.accentBlue
+        val pillBg by animateColorAsState(
+          targetValue = if (isSelected) {
+            activeAccent.copy(alpha = if (glass.isDark) 0.22f else 0.13f)
+          } else {
+            Color.Transparent
           },
-          label = {
+          animationSpec = spring(dampingRatio = 0.85f, stiffness = 350f),
+          label = "nav_pill_${dest.route}"
+        )
+        val contentTint by animateColorAsState(
+          targetValue = if (isSelected) activeAccent else glass.textTertiary,
+          animationSpec = spring(dampingRatio = 0.85f, stiffness = 350f),
+          label = "nav_tint_${dest.route}"
+        )
+        val interactionSource = remember { MutableInteractionSource() }
+        val isPressed by interactionSource.collectIsPressedAsState()
+        val tabScale by animateFloatAsState(
+          targetValue = when {
+            isPressed -> 0.93f
+            isSelected -> 1.04f
+            else -> 1f
+          },
+          animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+          label = "nav_scale_${dest.route}"
+        )
+
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .defaultMinSize(minHeight = 48.dp)
+            .padding(vertical = 6.dp)
+            .graphicsLayer {
+              scaleX = tabScale
+              scaleY = tabScale
+            }
+            .clip(RoundedCornerShape(16.dp))
+            .background(pillBg)
+            .then(
+              if (isSelected) {
+                Modifier.border(1.25.dp, activeAccent.copy(alpha = 0.40f), RoundedCornerShape(16.dp))
+              } else {
+                Modifier
+              }
+            )
+            .clickable(
+              interactionSource = interactionSource,
+              indication = ripple(bounded = true),
+              role = Role.Tab,
+              onClick = {
+                sensory?.nav()
+                onNavigate(dest.route)
+              }
+            )
+            .semantics {
+              selected = isSelected
+            }
+            .testTag("nav_${dest.route}"),
+          contentAlignment = Alignment.Center
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+            modifier = Modifier.padding(horizontal = 4.dp)
+          ) {
+            Icon(
+              imageVector = if (isSelected) dest.selectedIcon else dest.unselectedIcon,
+              contentDescription = dest.label,
+              tint = contentTint,
+              modifier = Modifier.size(22.dp)
+            )
             Text(
               text = dest.label,
-              color = if (selected) glass.accentBlue else glass.textTertiary,
-              maxLines = 1
+              style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+              ),
+              color = contentTint,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis
             )
-          },
-          modifier = Modifier.testTag("nav_${dest.route}")
-        )
+          }
+        }
       }
     }
   }
@@ -641,38 +873,52 @@ private fun GlassNavRail(
   onNavigate: (String) -> Unit
 ) {
   val glass = LocalGlassTokens.current
+  val sensory = LocalSensoryFeedback.current
   Surface(
     modifier = Modifier
       .fillMaxHeight()
       .padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
-    shape = RoundedCornerShape(28.dp),
+    shape = RoundedCornerShape(24.dp),
     color = glass.glassNav,
-    border = BorderStroke(1.dp, glass.hairline)
+    border = BorderStroke(glass.borderWidth, glass.hairlineStrong)
   ) {
     NavigationRail(
       containerColor = Color.Transparent,
-      modifier = Modifier.windowInsetsPadding(WindowInsets(0, 0, 0, 0))
+      modifier = Modifier
+        .windowInsetsPadding(WindowInsets(0, 0, 0, 0))
+        .padding(vertical = 8.dp)
     ) {
-      TopDestinations.forEach { dest ->
-        val selected = currentRoute == dest.route
-        NavigationRailItem(
-          selected = selected,
-          onClick = { onNavigate(dest.route) },
-          icon = {
-            Icon(
-              imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-              contentDescription = dest.label,
-              tint = if (selected) glass.accentBlue else glass.textTertiary
-            )
-          },
-          label = {
-            Text(
-              text = dest.label,
-              color = if (selected) glass.accentBlue else glass.textTertiary
-            )
-          },
-          modifier = Modifier.testTag("rail_${dest.route}")
-        )
+      Column(
+        modifier = Modifier.fillMaxHeight(),
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally
+      ) {
+        TopDestinations.forEach { dest ->
+          val selected = currentRoute == dest.route
+          NavigationRailItem(
+            selected = selected,
+            onClick = {
+              sensory?.nav()
+              onNavigate(dest.route)
+            },
+            icon = {
+              Icon(
+                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                contentDescription = dest.label,
+                tint = if (selected) glass.accentBlue else glass.textTertiary
+              )
+            },
+            label = {
+              Text(
+                text = dest.label,
+                color = if (selected) glass.accentBlue else glass.textTertiary,
+                maxLines = 1,
+                softWrap = false
+              )
+            },
+            modifier = Modifier.testTag("rail_${dest.route}")
+          )
+        }
       }
     }
   }

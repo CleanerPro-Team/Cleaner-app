@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Network access for Firebase Authentication (Google Sign-In & Phone OTP) and Cloud Firestore sync -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <!-- Legacy shared-storage permissions for Android 12 (API 32) and below -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
@@ -28,12 +32,14 @@
     <!-- Android 13+ notification permission for scheduled local cleanup reminders -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Gentle touch haptics -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Reschedule local storage checkup alarms after reboot -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- Official system uninstall confirmation dialog support -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
-
-    <!-- Network access for Firebase AI Logic Assistant & App Check attestation -->
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Least-privilege package visibility for launchable apps in App Analyzer -->
     <queries>
@@ -76,7 +82,12 @@
 
         <receiver
             android:name="com.nishant.cleanerpro.engine.CleanupReminderReceiver"
-            android:exported="false" />
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

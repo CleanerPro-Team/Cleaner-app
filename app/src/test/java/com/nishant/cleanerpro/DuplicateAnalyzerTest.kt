@@ -35,6 +35,28 @@ class DuplicateAnalyzerTest {
     assertEquals(f1.length(), groups[0].wastedBytes)
   }
 
+  @Test
+  fun `distinguishes large files differing only in tail or middle while grouping true duplicates`() = runTest {
+    val analyzer = DuplicateAnalyzer(context = null)
+    val base = ByteArray(48 * 1024) { (it % 251).toByte() }
+    val diffTail = base.copyOf().apply { this[lastIndex] = (this[lastIndex] + 1).toByte() }
+    val diffMiddle = base.copyOf().apply { this[size / 2] = (this[size / 2] + 1).toByte() }
+
+    val dup1 = tempFolder.newFile("large_dup_1.bin").apply { writeBytes(base) }
+    val dup2 = tempFolder.newFile("large_dup_2.bin").apply { writeBytes(base) }
+    val tailDiffFile = tempFolder.newFile("large_tail_diff.bin").apply { writeBytes(diffTail) }
+    val midDiffFile = tempFolder.newFile("large_mid_diff.bin").apply { writeBytes(diffMiddle) }
+
+    val items = listOf(dup1, dup2, tailDiffFile, midDiffFile).mapIndexed { idx, file ->
+      toIndexed(idx, file)
+    }
+
+    val groups = analyzer.findDuplicates(items)
+    assertEquals(1, groups.size)
+    assertEquals(2, groups[0].items.size)
+    assertEquals(base.size.toLong(), groups[0].wastedBytes)
+  }
+
   private fun toIndexed(idx: Int, file: File): IndexedFileItem =
     IndexedFileItem(
       uniqueKey = "fs:${file.absolutePath}",

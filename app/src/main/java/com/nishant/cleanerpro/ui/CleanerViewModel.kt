@@ -7,19 +7,27 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nishant.cleanerpro.AppContainer
+import com.nishant.cleanerpro.data.remote.CloudCleanupLog
+import com.nishant.cleanerpro.data.remote.UiState
+import com.nishant.cleanerpro.data.remote.UserCloudProfile
 import com.nishant.cleanerpro.data.local.AppThemeMode
 import com.nishant.cleanerpro.data.local.AutomationAlertEntity
 import com.nishant.cleanerpro.data.local.BatteryTelemetryEntity
 import com.nishant.cleanerpro.data.local.CleanerSettings
 import com.nishant.cleanerpro.data.local.CleanupHistoryEntity
 import com.nishant.cleanerpro.data.local.FavoriteFolderEntity
+import com.nishant.cleanerpro.data.local.RamTelemetryEntity
 import com.nishant.cleanerpro.data.local.RecycleBinEntity
 import com.nishant.cleanerpro.data.local.ScanSessionEntity
 import com.nishant.cleanerpro.data.local.StorageSnapshotEntity
 import com.nishant.cleanerpro.data.local.VaultItemEntity
 import com.nishant.cleanerpro.domain.model.AccessSource
 import com.nishant.cleanerpro.domain.model.ApkMetadata
+import com.nishant.cleanerpro.domain.model.AppHealthDiagnostics
 import com.nishant.cleanerpro.domain.model.BlurryPhotoCandidate
 import com.nishant.cleanerpro.domain.model.CleanupExecutionResult
 import com.nishant.cleanerpro.domain.model.DeletionStatus
@@ -27,6 +35,8 @@ import com.nishant.cleanerpro.domain.model.DeviceIntelligenceSnapshot
 import com.nishant.cleanerpro.domain.model.DuplicateGroup
 import com.nishant.cleanerpro.domain.model.FileBrowserEntry
 import com.nishant.cleanerpro.domain.model.FileCategory
+import com.nishant.cleanerpro.domain.model.GreetingStyle
+import com.nishant.cleanerpro.domain.model.HapticStrength
 import com.nishant.cleanerpro.domain.model.IndexedFileItem
 import com.nishant.cleanerpro.domain.model.InstalledAppInfo
 import com.nishant.cleanerpro.domain.model.PermissionSnapshot
@@ -34,32 +44,36 @@ import com.nishant.cleanerpro.domain.model.RiskClassification
 import com.nishant.cleanerpro.domain.model.SafTreeGrant
 import com.nishant.cleanerpro.domain.model.ScanProgress
 import com.nishant.cleanerpro.domain.model.SimilarPhotoGroup
+import com.nishant.cleanerpro.domain.model.SoundTheme
 import com.nishant.cleanerpro.domain.model.StorageVolumeInfo
 import com.nishant.cleanerpro.domain.model.TreemapSegment
-import com.nishant.cleanerpro.engine.AiChatTurn
+import com.nishant.cleanerpro.engine.AppResilienceBrain
 import com.nishant.cleanerpro.engine.ArchiveInspectResult
 import com.nishant.cleanerpro.engine.AutomationScheduler
 import com.nishant.cleanerpro.engine.CleanupPreparation
 import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.engine.JunkClassifier
 import com.nishant.cleanerpro.engine.NotificationHelper
+import com.nishant.cleanerpro.engine.ReminderScheduleCalculator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.util.UUID
 
 private const val VM_TAG = "CleanerViewModel"
 
@@ -107,6 +121,7 @@ data class CleanerUiState(
   val vaultItems: List<VaultItemEntity> = emptyList(),
   val favoriteFolders: List<FavoriteFolderEntity> = emptyList(),
   val batteryHistory: List<BatteryTelemetryEntity> = emptyList(),
+  val ramHistory: List<RamTelemetryEntity> = emptyList(),
   val automationAlerts: List<AutomationAlertEntity> = emptyList(),
   val deviceIntelligence: DeviceIntelligenceSnapshot? = null,
   val primaryPane: FileManagerPaneState = FileManagerPaneState(),
@@ -125,11 +140,14 @@ data class CleanerUiState(
   val previewItem: IndexedFileItem? = null,
   val photoPickerItems: List<IndexedFileItem> = emptyList(),
   val photoPickerDuplicates: List<DuplicateGroup> = emptyList(),
-  val aiMessages: List<AiChatTurn> = emptyList(),
-  val aiIsStreaming: Boolean = false,
-  val aiStreamingText: String = "",
-  val nlSearchResults: List<IndexedFileItem> = emptyList(),
-  val statusBanner: String? = null
+  val statusBanner: String? = null,
+  val precomputedBreakdown: CategorizedFilesBreakdown? = null,
+  val currentUserId: String = "",
+  val cloudEmail: String? = null,
+  val cloudPhone: String? = null,
+  val authProviderLabel: String = "Google",
+  val cloudProfileState: UiState<UserCloudProfile?> = UiState.Loading,
+  val cloudCleanupLogsState: UiState<List<CloudCleanupLog>> = UiState.Loading
 ) {
   val primaryVolume: StorageVolumeInfo?
     get() = volumes.firstOrNull { it.isPrimary } ?: volumes.firstOrNull()
@@ -143,49 +161,80 @@ data class CleanerUiState(
   val usedStorageBytes: Long
     get() = primaryVolume?.usedBytes ?: 0L
 
+  val reservedStorageBytes: Long
+    get() = primaryVolume?.reservedBytes ?: 0L
+
   val safeCandidates: List<IndexedFileItem>
-    get() = indexedFiles.filter { it.riskClassification == RiskClassification.SAFE_CANDIDATE }
+    get() = precomputedBreakdown?.safeCandidates
+      ?: indexedFiles.filter { it.riskClassification == RiskClassification.SAFE_CANDIDATE }
 
   val topPriorityPicks: List<IndexedFileItem>
-    get() = indexedFiles
-      .filter { it.cleanupScore >= 68 }
+    get() = precomputedBreakdown?.topPriorityPicks ?: indexedFiles
+      .filter { it.riskClassification == RiskClassification.SAFE_CANDIDATE }
       .sortedWith(compareByDescending<IndexedFileItem> { it.cleanupScore }.thenByDescending { it.sizeBytes })
 
   val oldScreenshots: List<IndexedFileItem>
-    get() = indexedFiles.filter { it.category == FileCategory.SCREENSHOTS }
+    get() = precomputedBreakdown?.oldScreenshots
+      ?: indexedFiles.filter { it.category == FileCategory.SCREENSHOTS }
 
   val screenRecordings: List<IndexedFileItem>
-    get() = indexedFiles.filter { it.category == FileCategory.SCREEN_RECORDINGS }
+    get() = precomputedBreakdown?.screenRecordings
+      ?: indexedFiles.filter { it.category == FileCategory.SCREEN_RECORDINGS }
 
   val whatsappMedia: List<IndexedFileItem>
-    get() = indexedFiles.filter { it.category == FileCategory.WHATSAPP_MEDIA }
+    get() = precomputedBreakdown?.whatsappMedia
+      ?: indexedFiles.filter { it.category == FileCategory.WHATSAPP_MEDIA }
 
   val blankOrCorrupted: List<IndexedFileItem>
-    get() = indexedFiles.filter { it.category == FileCategory.BLANK_CORRUPTED }
+    get() = precomputedBreakdown?.blankOrCorrupted
+      ?: indexedFiles.filter { it.category == FileCategory.BLANK_CORRUPTED }
 
   val oldDownloads: List<IndexedFileItem>
-    get() = indexedFiles.filter { it.category == FileCategory.OLD_DOWNLOADS }
+    get() = precomputedBreakdown?.oldDownloads
+      ?: indexedFiles.filter { it.category == FileCategory.OLD_DOWNLOADS }
 
   val tempAndEmpty: List<IndexedFileItem>
-    get() = indexedFiles.filter {
+    get() = precomputedBreakdown?.tempAndEmpty ?: indexedFiles.filter {
       it.category == FileCategory.TEMP_CACHE || it.category == FileCategory.EMPTY_DIRS
     }
 
   val largeFiles: List<IndexedFileItem>
-    get() = indexedFiles.filter {
+    get() = precomputedBreakdown?.largeFiles ?: indexedFiles.filter {
       !it.isDirectory && it.sizeBytes >= settings.largeFileThresholdBytes
     }.sortedByDescending { it.sizeBytes }
 
   val selectedItems: List<IndexedFileItem>
-    get() = indexedFiles.filter { it.uniqueKey in selectedKeys }
+    get() = if (selectedKeys.isEmpty()) emptyList() else indexedFiles.filter { it.uniqueKey in selectedKeys }
 
   val selectedTotalBytes: Long
     get() = selectedItems.sumOf { it.sizeBytes }
+
+  val appHealth: AppHealthDiagnostics
+    get() = AppHealthDiagnostics(
+      schemaVersion = settings.schemaVersion,
+      lastMigrationSummary = AppResilienceBrain.lastMigrationSummary,
+      recoveredErrorCount = AppResilienceBrain.recoveredErrorCount(),
+      lastRecoveredError = AppResilienceBrain.latestRecoveredError(),
+      notificationStatusSummary = when {
+        !settings.remindersEnabled -> "Reminders paused"
+        permissions.isNotificationPermissionRequired && !permissions.isNotificationPermissionGranted ->
+          "Notification permission needed"
+        else -> "Every ${settings.reminderIntervalDays}d at ${
+          ReminderScheduleCalculator.formatPreferredTime(settings.reminderHour, settings.reminderMinute)
+        }"
+      },
+      storageAccessSummary = if (permissions.isAllFilesAccessGranted || permissions.isLegacyStorageGranted) {
+        "Deep Access active"
+      } else {
+        "Scoped / Media access"
+      }
+    )
 }
 
 class CleanerViewModel(
   private val appContext: Context,
-  private val container: AppContainer
+  private val container: AppContainer,
+  private val currentUserId: String
 ) : ViewModel() {
 
   private val _volumes = MutableStateFlow<List<StorageVolumeInfo>>(emptyList())
@@ -213,17 +262,57 @@ class CleanerViewModel(
   private val _previewItem = MutableStateFlow<IndexedFileItem?>(null)
   private val _photoPickerItems = MutableStateFlow<List<IndexedFileItem>>(emptyList())
   private val _photoPickerDuplicates = MutableStateFlow<List<DuplicateGroup>>(emptyList())
-  private val _aiMessages = MutableStateFlow<List<AiChatTurn>>(emptyList())
-  private val _aiIsStreaming = MutableStateFlow(false)
-  private val _aiStreamingText = MutableStateFlow("")
-  private val _nlSearchResults = MutableStateFlow<List<IndexedFileItem>>(emptyList())
   private val _statusBanner = MutableStateFlow<String?>(null)
+  private val _breakdown = MutableStateFlow(CategorizedFilesBreakdown())
 
   private var scanJob: Job? = null
-  private var aiJob: Job? = null
-  private var lastAiUserMessage: String? = null
+  private var lastApkKeysSignature: Set<String> = emptySet()
+  private var lastTelemetryWriteAtMillis: Long = 0L
   private var pendingAllRequestedItems: List<IndexedFileItem> = emptyList()
   private var pendingAllowProtectedOverride: Boolean = false
+
+  private val cloudProfileFlow: StateFlow<UiState<UserCloudProfile?>> =
+    container.cloudRepository.observeUserProfile(currentUserId)
+      .map<UserCloudProfile?, UiState<UserCloudProfile?>> { UiState.Success(it) }
+      .catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+          .filterIsInstance<FirebaseFirestoreException>()
+          .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(VM_TAG, "Error observing cloud profile", rootError)
+        emit(UiState.Error(rootError.localizedMessage ?: "Failed to sync profile"))
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = UiState.Loading
+      )
+
+  private val cloudCleanupLogsFlow: StateFlow<UiState<List<CloudCleanupLog>>> =
+    container.cloudRepository.observeCleanupLogs(currentUserId)
+      .map<List<CloudCleanupLog>, UiState<List<CloudCleanupLog>>> { UiState.Success(it) }
+      .catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+          .filterIsInstance<FirebaseFirestoreException>()
+          .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(VM_TAG, "Error observing cloud cleanup logs", rootError)
+        emit(UiState.Error(rootError.localizedMessage ?: "Failed to load cloud history"))
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = UiState.Loading
+      )
+
+  private val cloudSyncBundleFlow = combine(
+    cloudProfileFlow,
+    cloudCleanupLogsFlow
+  ) { profileState, logsState ->
+    profileState to logsState
+  }
 
   private val roomCoreFlow = combine(
     container.repository.latestSession,
@@ -294,21 +383,14 @@ class CleanerViewModel(
     ExtrasCoreBundle(deleting, pair, lastRes, preview)
   }
 
-  private val pickerAndNlFlow = combine(
+  private val pickerAndRamFlow = combine(
     _photoPickerItems,
     _photoPickerDuplicates,
-    _nlSearchResults
-  ) { pickerItems, pickerDupes, nlResults ->
-    PickerNlBundle(pickerItems, pickerDupes, nlResults)
-  }
-
-  private val aiFlow = combine(
-    _aiMessages,
-    _aiIsStreaming,
-    _aiStreamingText,
-    _statusBanner
-  ) { msgs, streaming, streamText, banner ->
-    AiBundle(msgs, streaming, streamText, banner)
+    container.repository.ramHistory ?: flowOf(emptyList()),
+    _statusBanner,
+    _breakdown
+  ) { pickerItems, pickerDupes, ramHist, banner, breakdown ->
+    PickerRamBundle(pickerItems, pickerDupes, ramHist, banner, breakdown)
   }
 
   private val roomAndSuiteMetaFlow = combine(
@@ -324,16 +406,16 @@ class CleanerViewModel(
     transientCombinedFlow,
     selectionAndActionFlow,
     extrasCoreFlow,
-    pickerAndNlFlow,
-    aiFlow
-  ) { transient, action, extras, pickerNl, ai ->
-    MasterRuntimeBundle(transient, action, extras, pickerNl, ai)
+    pickerAndRamFlow
+  ) { transient, action, extras, pickerRam ->
+    MasterRuntimeBundle(transient, action, extras, pickerRam)
   }
 
   val uiState: StateFlow<CleanerUiState> = combine(
     roomAndSuiteMetaFlow,
-    runtimeUiMetaFlow
-  ) { room, runtime ->
+    runtimeUiMetaFlow,
+    cloudSyncBundleFlow
+  ) { room, runtime, cloudBundle ->
     val core = room.core
     val suite = room.suite
     val intel = room.intel
@@ -341,8 +423,9 @@ class CleanerViewModel(
     val transient = runtime.transient
     val action = runtime.action
     val extras = runtime.extras
-    val pickerNl = runtime.pickerNl
-    val ai = runtime.ai
+    val pickerRam = runtime.pickerRam
+    val authUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+    val isPhoneAuth = authUser?.phoneNumber?.isNotBlank() == true && authUser.email.isNullOrBlank()
 
     CleanerUiState(
       volumes = transient.volumes,
@@ -363,6 +446,7 @@ class CleanerViewModel(
       vaultItems = suite.vaultItems,
       favoriteFolders = suite.favoriteFolders,
       batteryHistory = suite.batteryHistory,
+      ramHistory = pickerRam.ramHistory,
       automationAlerts = intel.automationAlerts,
       deviceIntelligence = intel.deviceIntelligence,
       primaryPane = filesSec.primaryPane,
@@ -379,50 +463,120 @@ class CleanerViewModel(
       cleanupTotalCount = extras.progressPair.second,
       lastCleanupResult = extras.lastCleanupResult,
       previewItem = extras.previewItem,
-      photoPickerItems = pickerNl.photoPickerItems,
-      photoPickerDuplicates = pickerNl.photoPickerDuplicates,
-      aiMessages = ai.messages,
-      aiIsStreaming = ai.isStreaming,
-      aiStreamingText = ai.streamingText,
-      nlSearchResults = pickerNl.nlSearchResults,
-      statusBanner = ai.banner
+      photoPickerItems = pickerRam.photoPickerItems,
+      photoPickerDuplicates = pickerRam.photoPickerDuplicates,
+      statusBanner = pickerRam.banner,
+      precomputedBreakdown = pickerRam.breakdown,
+      currentUserId = currentUserId,
+      cloudEmail = authUser?.email,
+      cloudPhone = authUser?.phoneNumber,
+      authProviderLabel = if (isPhoneAuth) "Phone OTP" else "Google",
+      cloudProfileState = cloudBundle.first,
+      cloudCleanupLogsState = cloudBundle.second
     )
   }.stateIn(
     scope = viewModelScope,
     started = SharingStarted.WhileSubscribed(5_000),
-    initialValue = CleanerUiState()
+    initialValue = CleanerUiState(currentUserId = currentUserId)
   )
 
   init {
+    viewModelScope.launch(Dispatchers.IO) {
+      AppResilienceBrain.guardSuspend("SchemaInit", Unit) {
+        container.repository.incrementLaunchCountAndMigrateSchema()
+      }
+    }
+    bootstrapCloudSync()
     refreshEnvironment()
     observeHydratedArtifacts()
     refreshFileManagerPanes()
     rescheduleAutomationFromSettings()
   }
 
+  private fun bootstrapCloudSync() {
+    if (currentUserId.isBlank()) return
+    viewModelScope.launch(Dispatchers.IO) {
+      val authUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+      val settled = cloudProfileFlow.filter { it !is UiState.Loading }.first()
+      val local = container.repository.settings.first()
+      when (settled) {
+        is UiState.Success -> {
+          val cloud = settled.data
+          if (cloud != null) {
+            if (local.profileName.isBlank() && cloud.displayName.isNotBlank()) {
+              container.repository.saveLocalAccount(
+                name = cloud.displayName,
+                deviceLabel = cloud.deviceLabel,
+                avatarId = cloud.avatarId.toInt(),
+                storageGoalFreeGb = cloud.storageGoalFreeGb.toInt()
+              )
+            }
+          } else {
+            val fallbackName = local.profileName.ifBlank {
+              authUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: authUser?.email?.substringBefore('@')
+                ?: authUser?.phoneNumber
+                ?: ""
+            }
+            if (local.profileName.isBlank() && fallbackName.isNotBlank()) {
+              container.repository.saveLocalAccount(
+                name = fallbackName,
+                deviceLabel = local.deviceLabel,
+                avatarId = local.avatarId,
+                storageGoalFreeGb = local.storageGoalFreeGb
+              )
+            }
+            syncCloudProfileInternal(showSuccessBanner = false)
+          }
+        }
+        is UiState.Error -> Unit
+        UiState.Loading -> Unit
+      }
+    }
+  }
+
   private fun observeHydratedArtifacts() {
     viewModelScope.launch {
-      container.repository.indexedFiles.collect { files ->
+      combine(
+        container.repository.indexedFiles,
+        container.repository.settings.map { it.largeFileThresholdBytes }.distinctUntilChanged()
+      ) { files, largeThresholdBytes ->
+        files to largeThresholdBytes
+      }.collect { (files, largeThresholdBytes) ->
+        _breakdown.value = withContext(Dispatchers.Default) {
+          buildCategorizedBreakdown(files, largeThresholdBytes)
+        }
         _treemapSegments.value = withContext(Dispatchers.Default) {
           container.storageIntelligence.buildTreemapSegments(files)
         }
         val apks = files.filter { it.category == FileCategory.APK_INSTALLERS }
-        if (apks.isNotEmpty()) {
-          _apkMetadata.value = container.apkInspector.inspectApks(apks)
-        } else {
-          _apkMetadata.value = emptyList()
-        }
-        val preHashed = files.filter { !it.sha256Hash.isNullOrBlank() && !it.isDirectory && it.sizeBytes > 0 }
-        if (preHashed.isNotEmpty()) {
-          _duplicateGroups.value = preHashed
-            .groupBy { it.sizeBytes to it.sha256Hash!! }
-            .filterValues { it.size >= 2 }
-            .map { (key, list) ->
-              DuplicateGroup(sha256 = key.second, fileSizeBytes = key.first, items = list)
+        val apkSig = apks.map { it.uniqueKey }.toSet()
+        if (apkSig != lastApkKeysSignature) {
+          lastApkKeysSignature = apkSig
+          _apkMetadata.value = if (apks.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+              container.apkInspector.inspectApks(apks)
             }
-            .sortedByDescending { it.wastedBytes }
-        } else if (files.isEmpty()) {
-          _duplicateGroups.value = emptyList()
+          } else {
+            emptyList()
+          }
+        }
+        val dupes = withContext(Dispatchers.Default) {
+          val preHashed = files.filter { !it.sha256Hash.isNullOrBlank() && !it.isDirectory && it.sizeBytes > 0 }
+          if (preHashed.isNotEmpty()) {
+            preHashed
+              .groupBy { it.sizeBytes to it.sha256Hash!! }
+              .filterValues { it.size >= 2 }
+              .map { (key, list) ->
+                DuplicateGroup(sha256 = key.second, fileSizeBytes = key.first, items = list)
+              }
+              .sortedByDescending { it.wastedBytes }
+          } else {
+            emptyList()
+          }
+        }
+        if (dupes.isNotEmpty() || files.isEmpty()) {
+          _duplicateGroups.value = dupes
         }
       }
     }
@@ -467,16 +621,31 @@ class CleanerViewModel(
       val snap = container.deviceIntelligence.captureSnapshot(primary)
       _deviceIntelligence.value = snap
       _hasClipboardContent.value = container.privacyVault.hasClipboardContent()
-      container.repository.recordBatteryTelemetry(
-        BatteryTelemetryEntity(
-          timestampMillis = System.currentTimeMillis(),
-          batteryPercent = snap.batteryLevelPct,
-          tempCelsius = snap.batteryTempCelsius,
-          statusLabel = snap.batteryStatusLabel,
-          plugLabel = snap.batteryPlugLabel,
-          voltageMv = snap.batteryVoltageMv
+      val now = System.currentTimeMillis()
+      if (now - lastTelemetryWriteAtMillis >= 20_000L) {
+        lastTelemetryWriteAtMillis = now
+        container.repository.recordBatteryTelemetry(
+          BatteryTelemetryEntity(
+            timestampMillis = now,
+            batteryPercent = snap.batteryLevelPct,
+            tempCelsius = snap.batteryTempCelsius,
+            statusLabel = snap.batteryStatusLabel,
+            plugLabel = snap.batteryPlugLabel,
+            voltageMv = snap.batteryVoltageMv
+          )
         )
-      )
+        if (snap.ramTotalBytes > 0L) {
+          container.repository.recordRamTelemetry(
+            RamTelemetryEntity(
+              timestampMillis = now,
+              totalRamBytes = snap.ramTotalBytes,
+              availRamBytes = snap.ramAvailBytes,
+              usedRamBytes = snap.ramUsedBytes,
+              pressurePercent = snap.ramPressurePercent
+            )
+          )
+        }
+      }
     }
   }
 
@@ -560,24 +729,6 @@ class CleanerViewModel(
           emptyList()
         }
         _apkMetadata.value = apkMeta
-        val redundantApkKeys = apkMeta
-          .filter { it.isAlreadyInstalled && it.installedVersionCode != null && it.versionCode != null && it.installedVersionCode >= it.versionCode }
-          .associateBy { it.fileItem.uniqueKey }
-
-        if (redundantApkKeys.isNotEmpty()) {
-          enrichedItems = enrichedItems.map { item ->
-            val meta = redundantApkKeys[item.uniqueKey]
-            if (meta != null) {
-              item.copy(
-                riskClassification = RiskClassification.SAFE_CANDIDATE,
-                riskReason = "${meta.statusSummary} — safe to remove.",
-                cleanupScore = 88
-              )
-            } else {
-              item
-            }
-          }
-        }
 
         val totalBytes = enrichedItems.filter { !it.isDirectory }.sumOf { it.sizeBytes }
         val safeBytes = enrichedItems
@@ -689,9 +840,14 @@ class CleanerViewModel(
             _pendingMediaConfirmation.value = prep
           }
           is CleanupPreparation.ReadyToExecuteDirect -> {
+            val s = uiState.value
+            val detected = s.latestSession?.let { it.safeCandidateBytes + it.reviewRequiredBytes + it.duplicateWastedBytes } ?: 0L
+            val reclaimable = s.safeCandidates.sumOf { it.sizeBytes }
             val result = container.cleanupExecutor.executeCleanup(
               requestedItems = items,
               allowProtectedOverride = allowProtectedOverride,
+              detectedCandidatesBytes = detected,
+              reclaimableCandidatesBytes = reclaimable,
               onProgress = { done, total -> _cleanupProgressPair.value = done to total }
             )
             handleCleanupComplete(result)
@@ -1078,7 +1234,12 @@ class CleanerViewModel(
   }
 
   fun selectItems(items: List<IndexedFileItem>) {
-    val keys = items.map { it.uniqueKey }.toSet()
+    val safeSelectable = JunkClassifier.filterBatchSelectable(items)
+    if (safeSelectable.isEmpty() && items.isNotEmpty()) {
+      _statusBanner.value = "Only verified temporary & cache files can be auto-selected. Personal files stay protected."
+      return
+    }
+    val keys = safeSelectable.map { it.uniqueKey }.toSet()
     _selectedKeys.update { it + keys }
   }
 
@@ -1153,10 +1314,15 @@ class CleanerViewModel(
         } else {
           currentPrep.accumulatedConfirmedItems
         }
+        val s = uiState.value
+        val detected = s.latestSession?.let { it.safeCandidateBytes + it.reviewRequiredBytes + it.duplicateWastedBytes } ?: 0L
+        val reclaimable = s.safeCandidates.sumOf { it.sizeBytes }
         val result = container.cleanupExecutor.executeCleanup(
           requestedItems = pendingAllRequestedItems,
           allowProtectedOverride = pendingAllowProtectedOverride,
           alreadyConfirmedMediaItems = confirmedMediaItems,
+          detectedCandidatesBytes = detected,
+          reclaimableCandidatesBytes = reclaimable,
           onProgress = { done, total -> _cleanupProgressPair.value = done to total }
         )
         handleCleanupComplete(result)
@@ -1182,11 +1348,26 @@ class CleanerViewModel(
     _cleanupProgressPair.value = 0 to 0
     pendingAllRequestedItems = emptyList()
     _lastCleanupResult.value = result
-    val deletedKeys = result.outcomes
-      .filter { it.status == DeletionStatus.DELETED }
-      .map { it.item.uniqueKey }
-      .toSet()
+    val deletedOutcomes = result.outcomes.filter { it.status == DeletionStatus.DELETED }
+    val deletedKeys = deletedOutcomes.map { it.item.uniqueKey }.toSet()
     _selectedKeys.update { it - deletedKeys }
+    if (result.deletedCount > 0 && currentUserId.isNotBlank()) {
+      viewModelScope.launch(Dispatchers.IO) {
+        val currentSettings = container.repository.settings.first()
+        val categories = deletedOutcomes
+          .map { it.item.category.label }
+          .distinct()
+          .take(3)
+          .joinToString(", ")
+          .ifBlank { "Safe Cleanup" }
+        container.cloudRepository.recordCleanupLog(
+          deviceLabel = currentSettings.deviceLabel,
+          categorySummary = categories,
+          deletedCount = result.deletedCount,
+          reclaimedBytes = result.verifiedDeletedBytes
+        )
+      }
+    }
     refreshEnvironment()
     refreshFileManagerPanes()
   }
@@ -1262,145 +1443,6 @@ class CleanerViewModel(
     }
   }
 
-  // --- AI Storage Assistant & Natural-Language File Search ---
-
-  fun runNaturalLanguageSearch(query: String) {
-    val clean = query.trim()
-    if (clean.isBlank()) {
-      _nlSearchResults.value = emptyList()
-      return
-    }
-    viewModelScope.launch(Dispatchers.Default) {
-      _nlSearchResults.value = container.storageIntelligence.naturalLanguageFileSearch(
-        files = uiState.value.indexedFiles,
-        query = clean
-      )
-    }
-  }
-
-  fun sendAiMessage(userText: String) {
-    val cleanMsg = userText.trim()
-    if (cleanMsg.isEmpty() || _aiIsStreaming.value) return
-    lastAiUserMessage = cleanMsg
-
-    // Also run instant local natural-language file match for queries like "large videos" or "whatsapp pdfs"
-    runNaturalLanguageSearch(cleanMsg)
-
-    val historyBeforeUser = _aiMessages.value
-    val userTurn = AiChatTurn(id = UUID.randomUUID().toString(), isUser = true, text = cleanMsg)
-    _aiMessages.value = historyBeforeUser + userTurn
-    _aiIsStreaming.value = true
-    _aiStreamingText.value = ""
-
-    aiJob?.cancel()
-    aiJob = viewModelScope.launch {
-      try {
-        val snapshotContext = buildRealDeviceContextForAi()
-        var latestReply = ""
-        container.aiAssistant.streamChatReply(
-          history = historyBeforeUser,
-          userMessage = cleanMsg,
-          deviceSnapshotContext = snapshotContext
-        ).collect { partial ->
-          latestReply = partial
-          _aiStreamingText.value = partial
-        }
-
-        if (latestReply.isNotBlank()) {
-          _aiMessages.update {
-            it + AiChatTurn(id = UUID.randomUUID().toString(), isUser = false, text = latestReply)
-          }
-        } else {
-          _aiMessages.update {
-            it + AiChatTurn(
-              id = UUID.randomUUID().toString(),
-              isUser = false,
-              text = "AI returned an empty response. Please try again.",
-              isError = true
-            )
-          }
-        }
-      } catch (e: TimeoutCancellationException) {
-        Log.e(VM_TAG, "AI Assistant timed out", e)
-        _aiMessages.update {
-          it + AiChatTurn(
-            id = UUID.randomUUID().toString(),
-            isUser = false,
-            text = "Request timed out. Check your internet connection and tap Retry.",
-            isError = true
-          )
-        }
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        Log.e(VM_TAG, "AI Assistant failed", e)
-        _aiMessages.update {
-          it + AiChatTurn(
-            id = UUID.randomUUID().toString(),
-            isUser = false,
-            text = e.localizedMessage ?: "AI Assistant couldn't connect right now.",
-            isError = true
-          )
-        }
-      } finally {
-        _aiIsStreaming.value = false
-        _aiStreamingText.value = ""
-      }
-    }
-  }
-
-  fun retryLastAiMessage() {
-    val last = lastAiUserMessage ?: return
-    if (_aiIsStreaming.value) return
-    _aiMessages.update { list ->
-      list.dropLastWhile { it.isError || (it.isUser && it.text == last) }
-    }
-    sendAiMessage(last)
-  }
-
-  fun clearAiChat() {
-    aiJob?.cancel()
-    _aiIsStreaming.value = false
-    _aiStreamingText.value = ""
-    _aiMessages.value = emptyList()
-    _nlSearchResults.value = emptyList()
-    lastAiUserMessage = null
-  }
-
-  private fun buildRealDeviceContextForAi(): String {
-    val s = uiState.value
-    val topLarge = s.largeFiles.take(5).joinToString("; ") {
-      "${it.name} (${FormatUtils.formatBytes(it.sizeBytes)})"
-    }.ifBlank { "None scanned" }
-    val topApps = s.installedApps
-      .filter { it.statsAvailable }
-      .sortedByDescending { it.totalMeasuredBytes ?: 0L }
-      .take(5)
-      .joinToString("; ") {
-        "${it.appName} (${FormatUtils.formatBytes(it.totalMeasuredBytes ?: 0L)}, cache ${FormatUtils.formatBytes(it.cacheBytes ?: 0L)})"
-      }.ifBlank { "App sizes not loaded yet" }
-
-    return """
-      User Name: ${s.settings.profileName.ifBlank { "Not set" }}
-      Device: ${s.settings.deviceLabel}
-      Total Internal Storage: ${FormatUtils.formatStorageBytes(s.totalStorageBytes)}
-      Used Storage: ${FormatUtils.formatStorageBytes(s.usedStorageBytes)}
-      Free Storage: ${FormatUtils.formatStorageBytes(s.freeStorageBytes)}
-      Last Deep Scan: ${s.latestSession?.let { FormatUtils.formatDateTime(it.completedAtMillis) } ?: "Not scanned yet"}
-      Total Scanned Files: ${s.indexedFiles.size}
-      Safe Temporary Junk: ${s.safeCandidates.size} files (${FormatUtils.formatBytes(s.safeCandidates.sumOf { it.sizeBytes })})
-      Blank & Broken Files: ${s.blankOrCorrupted.size} files
-      Old Screenshots: ${s.oldScreenshots.size} files (${FormatUtils.formatBytes(s.oldScreenshots.sumOf { it.sizeBytes })})
-      WhatsApp Media: ${s.whatsappMedia.size} files (${FormatUtils.formatBytes(s.whatsappMedia.sumOf { it.sizeBytes })})
-      Similar Photos: ${s.similarPhotoGroups.size} groups
-      Blurry Photos: ${s.blurryPhotos.size} candidates
-      Duplicates: ${s.duplicateGroups.size} groups (${FormatUtils.formatBytes(s.duplicateGroups.sumOf { it.wastedBytes })} reclaimable)
-      APK Installers: ${s.apkMetadata.size} files
-      Largest Files: $topLarge
-      Top Heavy Apps: $topApps
-    """.trimIndent()
-  }
-
   // --- Smart Automation & Backup ---
 
   fun runAutomationCheckNow() {
@@ -1451,7 +1493,7 @@ class CleanerViewModel(
     viewModelScope.launch(Dispatchers.IO) {
       val s = uiState.value.settings
       val json = JSONObject().apply {
-        put("version", 1)
+        put("version", AppResilienceBrain.CURRENT_SETTINGS_SCHEMA_VERSION)
         put("exportedAtMillis", System.currentTimeMillis())
         put("profileName", s.profileName)
         put("deviceLabel", s.deviceLabel)
@@ -1459,16 +1501,23 @@ class CleanerViewModel(
         put("storageGoalFreeGb", s.storageGoalFreeGb)
         put("themeMode", s.themeMode.name)
         put("hapticsEnabled", s.hapticsEnabled)
+        put("hapticStrength", s.hapticStrength.name)
         put("soundEffectsEnabled", s.soundEffectsEnabled)
+        put("soundTheme", s.soundTheme.name)
+        put("openingAnimationEnabled", s.openingAnimationEnabled)
+        put("greetingStyle", s.greetingStyle.name)
         put("reduceMotion", s.reduceMotion)
         put("remindersEnabled", s.remindersEnabled)
         put("reminderIntervalDays", s.reminderIntervalDays)
+        put("reminderHour", s.reminderHour)
+        put("reminderMinute", s.reminderMinute)
         put("batteryFriendlyScheduling", s.batteryFriendlyScheduling)
         put("weeklyReportEnabled", s.weeklyReportEnabled)
         put("largeFileAlertEnabled", s.largeFileAlertEnabled)
         put("duplicateReminderEnabled", s.duplicateReminderEnabled)
         put("downloadsMonitorEnabled", s.downloadsMonitorEnabled)
         put("largeFileThresholdBytes", s.largeFileThresholdBytes)
+        put("oldDownloadThresholdDays", s.oldDownloadThresholdDays)
         put("screenshotAgeDays", s.screenshotAgeDays)
         put("includeEmptyDirs", s.includeEmptyDirs)
       }
@@ -1477,8 +1526,9 @@ class CleanerViewModel(
           out.write(json.toString(2).toByteArray(Charsets.UTF_8))
         } ?: error("Cannot write destination file")
       }.onSuccess {
-        _statusBanner.value = "Settings backup exported"
+        _statusBanner.value = "Settings backup (v${AppResilienceBrain.CURRENT_SETTINGS_SCHEMA_VERSION}) exported"
       }.onFailure {
+        AppResilienceBrain.recordRecovery("BackupExport", it)
         _statusBanner.value = "Export failed: ${it.localizedMessage ?: "Permission denied"}"
       }
     }
@@ -1486,39 +1536,91 @@ class CleanerViewModel(
 
   fun importBackupJson(uri: Uri) {
     viewModelScope.launch(Dispatchers.IO) {
-      runCatching {
-        val raw = appContext.contentResolver.openInputStream(uri)?.use {
+      val raw = runCatching {
+        appContext.contentResolver.openInputStream(uri)?.use {
           it.bufferedReader().readText()
         } ?: error("Cannot read backup file")
-        val json = JSONObject(raw)
-        val profile = json.optString("profileName", "")
-        val device = json.optString("deviceLabel", "My Phone")
-        val avatar = json.optInt("avatarId", 0)
-        val goal = json.optInt("storageGoalFreeGb", 10)
-        container.repository.saveLocalAccount(profile, device, avatar, goal)
-        runCatching {
-          val mode = AppThemeMode.valueOf(json.optString("themeMode", AppThemeMode.LIGHT.name))
-          container.repository.setThemeMode(mode)
-        }
-        container.repository.setHapticsEnabled(json.optBoolean("hapticsEnabled", true))
-        container.repository.setSoundEffectsEnabled(json.optBoolean("soundEffectsEnabled", true))
-        container.repository.setReduceMotion(json.optBoolean("reduceMotion", false))
-        container.repository.setRemindersEnabled(json.optBoolean("remindersEnabled", false))
-        container.repository.setReminderIntervalDays(json.optInt("reminderIntervalDays", 3))
-        container.repository.setBatteryFriendlyScheduling(json.optBoolean("batteryFriendlyScheduling", true))
-        container.repository.setWeeklyReportEnabled(json.optBoolean("weeklyReportEnabled", true))
-        container.repository.setLargeFileAlertEnabled(json.optBoolean("largeFileAlertEnabled", true))
-        container.repository.setDuplicateReminderEnabled(json.optBoolean("duplicateReminderEnabled", true))
-        container.repository.setDownloadsMonitorEnabled(json.optBoolean("downloadsMonitorEnabled", true))
-        container.repository.setLargeFileThresholdBytes(json.optLong("largeFileThresholdBytes", 50L * 1024L * 1024L))
-        container.repository.setScreenshotAgeDays(json.optInt("screenshotAgeDays", 30))
-        container.repository.setIncludeEmptyDirs(json.optBoolean("includeEmptyDirs", true))
-      }.onSuccess {
-        rescheduleAutomationFromSettings()
-        _statusBanner.value = "Backup restored cleanly"
-      }.onFailure {
-        _statusBanner.value = "Invalid backup file: ${it.localizedMessage ?: "Check JSON"}"
+      }.getOrElse { err ->
+        AppResilienceBrain.recordRecovery("BackupRead", err)
+        _statusBanner.value = "Could not open backup: ${err.localizedMessage ?: "Permission denied"}"
+        return@launch
       }
+
+      AppResilienceBrain.parseAndMigrateBackupJson(raw)
+        .onSuccess { m ->
+          container.repository.saveLocalAccount(m.profileName, m.deviceLabel, m.avatarId, m.storageGoalFreeGb)
+          container.repository.setThemeMode(m.themeMode)
+          container.repository.setHapticsEnabled(m.hapticsEnabled)
+          container.repository.setHapticStrength(m.hapticStrength)
+          container.repository.setSoundEffectsEnabled(m.soundEffectsEnabled)
+          container.repository.setSoundTheme(m.soundTheme)
+          container.repository.setOpeningAnimationEnabled(m.openingAnimationEnabled)
+          container.repository.setGreetingStyle(m.greetingStyle)
+          container.repository.setReduceMotion(m.reduceMotion)
+          container.repository.setRemindersEnabled(m.remindersEnabled)
+          container.repository.setReminderIntervalDays(m.reminderIntervalDays)
+          container.repository.setReminderTime(m.reminderHour, m.reminderMinute)
+          container.repository.setBatteryFriendlyScheduling(m.batteryFriendlyScheduling)
+          container.repository.setWeeklyReportEnabled(m.weeklyReportEnabled)
+          container.repository.setLargeFileAlertEnabled(m.largeFileAlertEnabled)
+          container.repository.setDuplicateReminderEnabled(m.duplicateReminderEnabled)
+          container.repository.setDownloadsMonitorEnabled(m.downloadsMonitorEnabled)
+          container.repository.setLargeFileThresholdBytes(m.largeFileThresholdBytes)
+          container.repository.setOldDownloadThresholdDays(m.oldDownloadThresholdDays)
+          container.repository.setScreenshotAgeDays(m.screenshotAgeDays)
+          container.repository.setIncludeEmptyDirs(m.includeEmptyDirs)
+          NotificationHelper.scheduleReminders(
+            context = appContext,
+            enabled = m.remindersEnabled,
+            intervalDays = m.reminderIntervalDays,
+            preferredHour = m.reminderHour,
+            preferredMinute = m.reminderMinute
+          )
+          rescheduleAutomationFromSettings()
+          _statusBanner.value = if (m.migratedFromVersion < m.schemaVersion) {
+            "Upgraded v${m.migratedFromVersion} backup cleanly"
+          } else {
+            "Backup restored cleanly"
+          }
+        }
+        .onFailure { err ->
+          _statusBanner.value = "Invalid backup file: ${err.localizedMessage ?: "Check JSON"}"
+        }
+    }
+  }
+
+  fun syncCloudProfileNow() {
+    viewModelScope.launch(Dispatchers.IO) {
+      syncCloudProfileInternal(showSuccessBanner = true)
+    }
+  }
+
+  private suspend fun syncCloudProfileInternal(showSuccessBanner: Boolean) {
+    if (currentUserId.isBlank()) return
+    val authUser = runCatching { Firebase.auth.currentUser }.getOrNull() ?: return
+    val settings = container.repository.settings.first()
+    val provider = if (authUser.phoneNumber?.isNotBlank() == true && authUser.email.isNullOrBlank()) {
+      "phone"
+    } else {
+      "google"
+    }
+    val res = container.cloudRepository.syncUserProfile(
+      displayName = settings.profileName,
+      email = authUser.email,
+      phoneNumber = authUser.phoneNumber,
+      authProvider = provider,
+      deviceLabel = settings.deviceLabel,
+      avatarId = settings.avatarId,
+      storageGoalFreeGb = settings.storageGoalFreeGb,
+      themeMode = settings.themeMode.name,
+      greetingStyle = settings.greetingStyle.name,
+      largeFileThresholdMb = (settings.largeFileThresholdBytes / (1024L * 1024L)).coerceIn(5L, 2048L)
+    )
+    if (showSuccessBanner) {
+      _statusBanner.value = res.fold(
+        onSuccess = { "Synced profile & preferences to Firebase Cloud" },
+        onFailure = { err -> "Cloud sync failed: ${err.localizedMessage ?: "Check connection"}" }
+      )
     }
   }
 
@@ -1532,31 +1634,54 @@ class CleanerViewModel(
   ) {
     viewModelScope.launch {
       container.repository.saveLocalAccount(name, deviceLabel, avatarId, storageGoalFreeGb)
-      _statusBanner.value = "Local account saved on device"
+      syncCloudProfileInternal(showSuccessBanner = false)
+      _statusBanner.value = "Account profile saved & synced"
     }
   }
 
   fun clearLocalAccount() {
     viewModelScope.launch {
       container.repository.clearLocalAccount()
-      _statusBanner.value = "Local account reset"
+      _statusBanner.value = "Local profile reset"
     }
   }
 
   fun setProfileName(name: String) {
-    viewModelScope.launch { container.repository.setProfileName(name) }
+    viewModelScope.launch {
+      container.repository.setProfileName(name)
+      syncCloudProfileInternal(showSuccessBanner = false)
+    }
   }
 
   fun setThemeMode(mode: AppThemeMode) {
-    viewModelScope.launch { container.repository.setThemeMode(mode) }
+    viewModelScope.launch {
+      container.repository.setThemeMode(mode)
+      syncCloudProfileInternal(showSuccessBanner = false)
+    }
   }
 
   fun setHapticsEnabled(enabled: Boolean) {
     viewModelScope.launch { container.repository.setHapticsEnabled(enabled) }
   }
 
+  fun setHapticStrength(strength: HapticStrength) {
+    viewModelScope.launch { container.repository.setHapticStrength(strength) }
+  }
+
   fun setSoundEffectsEnabled(enabled: Boolean) {
     viewModelScope.launch { container.repository.setSoundEffectsEnabled(enabled) }
+  }
+
+  fun setSoundTheme(theme: SoundTheme) {
+    viewModelScope.launch { container.repository.setSoundTheme(theme) }
+  }
+
+  fun setOpeningAnimationEnabled(enabled: Boolean) {
+    viewModelScope.launch { container.repository.setOpeningAnimationEnabled(enabled) }
+  }
+
+  fun setGreetingStyle(style: GreetingStyle) {
+    viewModelScope.launch { container.repository.setGreetingStyle(style) }
   }
 
   fun setReduceMotion(reduce: Boolean) {
@@ -1564,26 +1689,58 @@ class CleanerViewModel(
   }
 
   fun setRemindersEnabled(enabled: Boolean) {
-    viewModelScope.launch {
-      val days = container.repository.settings.first().reminderIntervalDays
+    viewModelScope.launch(Dispatchers.IO) {
+      val current = container.repository.settings.first()
       container.repository.setRemindersEnabled(enabled)
-      NotificationHelper.scheduleReminders(appContext, enabled, days)
+      NotificationHelper.scheduleReminders(
+        context = appContext,
+        enabled = enabled,
+        intervalDays = current.reminderIntervalDays,
+        preferredHour = current.reminderHour,
+        preferredMinute = current.reminderMinute
+      )
       rescheduleAutomationFromSettings()
       refreshEnvironment()
       if (enabled) {
-        NotificationHelper.postStorageCheckupNotification(appContext)
+        val posted = NotificationHelper.postStorageCheckupNotification(appContext, bypassCooldown = true)
+        if (!posted && !NotificationHelper.hasNotificationPermission(appContext)) {
+          _statusBanner.value = "Allow Notifications in Settings to receive scheduled alerts"
+        }
       }
     }
   }
 
   fun setReminderIntervalDays(days: Int) {
-    viewModelScope.launch {
-      val enabled = container.repository.settings.first().remindersEnabled
+    viewModelScope.launch(Dispatchers.IO) {
+      val current = container.repository.settings.first()
       container.repository.setReminderIntervalDays(days)
-      if (enabled) {
-        NotificationHelper.scheduleReminders(appContext, true, days)
+      if (current.remindersEnabled) {
+        NotificationHelper.scheduleReminders(
+          context = appContext,
+          enabled = true,
+          intervalDays = days,
+          preferredHour = current.reminderHour,
+          preferredMinute = current.reminderMinute
+        )
       }
       rescheduleAutomationFromSettings()
+    }
+  }
+
+  fun setReminderTime(hour: Int, minute: Int) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val current = container.repository.settings.first()
+      container.repository.setReminderTime(hour, minute)
+      if (current.remindersEnabled) {
+        NotificationHelper.scheduleReminders(
+          context = appContext,
+          enabled = true,
+          intervalDays = current.reminderIntervalDays,
+          preferredHour = hour,
+          preferredMinute = minute
+        )
+      }
+      _statusBanner.value = "Reminder time set to ${ReminderScheduleCalculator.formatPreferredTime(hour, minute)}"
     }
   }
 
@@ -1620,8 +1777,14 @@ class CleanerViewModel(
   }
 
   fun sendTestReminderNotification() {
-    NotificationHelper.postStorageCheckupNotification(appContext)
-    _statusBanner.value = "Storage checkup notification sent"
+    viewModelScope.launch(Dispatchers.IO) {
+      val sent = NotificationHelper.postStorageCheckupNotification(appContext, bypassCooldown = true)
+      _statusBanner.value = if (sent) {
+        "Personalized storage checkup notification sent"
+      } else {
+        "Notification permission is required to post alerts"
+      }
+    }
   }
 
   fun dismissBanner() {
@@ -1629,11 +1792,15 @@ class CleanerViewModel(
   }
 
   companion object {
-    fun factory(appContext: Context, container: AppContainer): ViewModelProvider.Factory =
+    fun factory(
+      appContext: Context,
+      container: AppContainer,
+      currentUserId: String
+    ): ViewModelProvider.Factory =
       object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-          return CleanerViewModel(appContext.applicationContext, container) as T
+          return CleanerViewModel(appContext.applicationContext, container, currentUserId) as T
         }
       }
   }
@@ -1694,17 +1861,12 @@ private data class ExtrasCoreBundle(
   val previewItem: IndexedFileItem?
 )
 
-private data class PickerNlBundle(
+private data class PickerRamBundle(
   val photoPickerItems: List<IndexedFileItem>,
   val photoPickerDuplicates: List<DuplicateGroup>,
-  val nlSearchResults: List<IndexedFileItem>
-)
-
-private data class AiBundle(
-  val messages: List<AiChatTurn>,
-  val isStreaming: Boolean,
-  val streamingText: String,
-  val banner: String?
+  val ramHistory: List<RamTelemetryEntity>,
+  val banner: String?,
+  val breakdown: CategorizedFilesBreakdown
 )
 
 private data class MasterRoomBundle(
@@ -1718,6 +1880,67 @@ private data class MasterRuntimeBundle(
   val transient: TransientBundle,
   val action: ActionBundle,
   val extras: ExtrasCoreBundle,
-  val pickerNl: PickerNlBundle,
-  val ai: AiBundle
+  val pickerRam: PickerRamBundle
 )
+
+data class CategorizedFilesBreakdown(
+  val safeCandidates: List<IndexedFileItem> = emptyList(),
+  val topPriorityPicks: List<IndexedFileItem> = emptyList(),
+  val oldScreenshots: List<IndexedFileItem> = emptyList(),
+  val screenRecordings: List<IndexedFileItem> = emptyList(),
+  val whatsappMedia: List<IndexedFileItem> = emptyList(),
+  val blankOrCorrupted: List<IndexedFileItem> = emptyList(),
+  val oldDownloads: List<IndexedFileItem> = emptyList(),
+  val tempAndEmpty: List<IndexedFileItem> = emptyList(),
+  val largeFiles: List<IndexedFileItem> = emptyList()
+)
+
+private fun buildCategorizedBreakdown(
+  files: List<IndexedFileItem>,
+  largeFileThresholdBytes: Long
+): CategorizedFilesBreakdown {
+  if (files.isEmpty()) return CategorizedFilesBreakdown()
+  val safe = ArrayList<IndexedFileItem>()
+  val topPicks = ArrayList<IndexedFileItem>()
+  val screenshots = ArrayList<IndexedFileItem>()
+  val recordings = ArrayList<IndexedFileItem>()
+  val whatsapp = ArrayList<IndexedFileItem>()
+  val blank = ArrayList<IndexedFileItem>()
+  val oldDl = ArrayList<IndexedFileItem>()
+  val tempEmpty = ArrayList<IndexedFileItem>()
+  val large = ArrayList<IndexedFileItem>()
+
+  for (item in files) {
+    if (item.riskClassification == RiskClassification.SAFE_CANDIDATE) {
+      safe.add(item)
+      topPicks.add(item)
+    }
+    when (item.category) {
+      FileCategory.SCREENSHOTS -> screenshots.add(item)
+      FileCategory.SCREEN_RECORDINGS -> recordings.add(item)
+      FileCategory.WHATSAPP_MEDIA -> whatsapp.add(item)
+      FileCategory.BLANK_CORRUPTED -> blank.add(item)
+      FileCategory.OLD_DOWNLOADS -> oldDl.add(item)
+      FileCategory.TEMP_CACHE, FileCategory.EMPTY_DIRS -> tempEmpty.add(item)
+      else -> Unit
+    }
+    if (!item.isDirectory && item.sizeBytes >= largeFileThresholdBytes) {
+      large.add(item)
+    }
+  }
+
+  topPicks.sortWith(compareByDescending<IndexedFileItem> { it.cleanupScore }.thenByDescending { it.sizeBytes })
+  large.sortByDescending { it.sizeBytes }
+
+  return CategorizedFilesBreakdown(
+    safeCandidates = safe,
+    topPriorityPicks = topPicks,
+    oldScreenshots = screenshots,
+    screenRecordings = recordings,
+    whatsappMedia = whatsapp,
+    blankOrCorrupted = blank,
+    oldDownloads = oldDl,
+    tempAndEmpty = tempEmpty,
+    largeFiles = large
+  )
+}

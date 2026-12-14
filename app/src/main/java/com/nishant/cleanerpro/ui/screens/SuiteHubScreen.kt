@@ -35,9 +35,7 @@ import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -66,6 +64,10 @@ import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.ui.CleanerUiState
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
+import com.nishant.cleanerpro.ui.components.LocalSensoryFeedback
+import com.nishant.cleanerpro.ui.components.TallyCapsuleGauge
+import com.nishant.cleanerpro.ui.components.TallyFilterChip
+import com.nishant.cleanerpro.ui.components.TallySpringIconButton
 import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
 
 enum class SuiteSection(val key: String, val label: String) {
@@ -106,6 +108,7 @@ fun SuiteHubScreen(
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
+  val sensory = LocalSensoryFeedback.current
   val section = remember(activeSectionKey) {
     SuiteSection.entries.firstOrNull { it.key == activeSectionKey } ?: SuiteSection.APPS
   }
@@ -121,10 +124,11 @@ fun SuiteHubScreen(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         items(SuiteSection.entries) { item ->
-          FilterChip(
+          TallyFilterChip(
             selected = section == item,
-            onClick = { onSelectSectionKey(item.key) },
-            label = { Text(item.label) }
+            label = item.label,
+            reduceMotion = state.settings.reduceMotion,
+            onClick = { onSelectSectionKey(item.key) }
           )
         }
       }
@@ -195,11 +199,17 @@ private fun DeviceAndBatteryTab(
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
+  val sensory = LocalSensoryFeedback.current
   val dev = state.deviceIntelligence
   val haptics = state.settings.hapticsEnabled
   val reduceMotion = state.settings.reduceMotion
 
-  LaunchedEffect(Unit) { onRefresh() }
+  LaunchedEffect(Unit) {
+    while (true) {
+      onRefresh()
+      kotlinx.coroutines.delay(4_000L)
+    }
+  }
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -217,35 +227,82 @@ private fun DeviceAndBatteryTab(
             Text("Device & Battery", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
             Text("Live hardware, RAM, temperature & screen-on stats", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
           }
-          IconButton(onClick = onRefresh) {
-            Icon(Icons.Outlined.Refresh, contentDescription = "Refresh telemetry", tint = glass.textPrimary)
-          }
+          TallySpringIconButton(
+            onClick = onRefresh,
+            icon = Icons.Outlined.Refresh,
+            contentDescription = "Refresh telemetry",
+            tint = glass.textPrimary,
+            reduceMotion = reduceMotion
+          )
         }
       }
 
       if (dev != null) {
-        // RAM Card
+        // RAM Card (Live Kernel Analytics + Historical Trend)
         item {
-          val usedRam = (dev.ramTotalBytes - dev.ramAvailBytes).coerceAtLeast(0L)
-          val ratio = if (dev.ramTotalBytes > 0L) (usedRam.toFloat() / dev.ramTotalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+          val ratio = if (dev.ramTotalBytes > 0L) {
+            (dev.ramUsedBytes.toFloat() / dev.ramTotalBytes.toFloat()).coerceIn(0f, 1f)
+          } else {
+            0f
+          }
           GlassCard(elevated = true, hapticsEnabled = haptics, reduceMotion = reduceMotion, modifier = Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Icon(Icons.Outlined.Memory, contentDescription = null, tint = glass.accentBlue)
-              Text("Memory (RAM)", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.Memory, contentDescription = null, tint = glass.accentBlue)
+                Text("Memory (RAM)", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+              }
+              Text(
+                text = "${dev.ramPressurePercent}% • ${dev.ramStatusLabel}",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (dev.isLowMemory || dev.ramPressurePercent >= 85) glass.warningAmber else glass.accentMint,
+                fontWeight = FontWeight.SemiBold
+              )
             }
             Spacer(modifier = Modifier.height(8.dp))
-            LinearProgressIndicator(
-              progress = { ratio },
-              color = if (dev.isLowMemory) glass.warningAmber else glass.accentBlue,
-              trackColor = glass.hairline,
-              modifier = Modifier.fillMaxWidth().height(8.dp)
+            TallyCapsuleGauge(
+              fraction = ratio,
+              fillColor = if (dev.isLowMemory || dev.ramPressurePercent >= 85) glass.accentCoral else glass.accentBlue,
+              secondaryColor = if (dev.isLowMemory || dev.ramPressurePercent >= 85) glass.warningAmber else glass.accentMint,
+              height = 12.dp,
+              reduceMotion = reduceMotion
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-              text = "${FormatUtils.formatBytes(dev.ramAvailBytes)} available of ${FormatUtils.formatBytes(dev.ramTotalBytes)} total RAM",
-              style = MaterialTheme.typography.bodySmall,
-              color = glass.textSecondary
-            )
+            Spacer(modifier = Modifier.height(10.dp))
+            SpecRow("Kernel Usable RAM", FormatUtils.formatBinaryBytes(dev.ramTotalBytes))
+            if (dev.ramAdvertisedTierLabel.isNotBlank()) {
+              SpecRow("Physical RAM Tier", dev.ramAdvertisedTierLabel)
+            }
+            SpecRow("In-Use (Kernel + Apps)", FormatUtils.formatBinaryBytes(dev.ramUsedBytes))
+            SpecRow("Available RAM", FormatUtils.formatBinaryBytes(dev.ramAvailBytes))
+            if (dev.ramThresholdBytes > 0L) {
+              SpecRow("Low-Memory Threshold", FormatUtils.formatBinaryBytes(dev.ramThresholdBytes))
+            }
+
+            val ramSamples = state.ramHistory.sortedBy { it.timestampMillis }.takeLast(18)
+            if (ramSamples.size >= 2) {
+              Spacer(modifier = Modifier.height(10.dp))
+              Text(
+                text = "RAM Pressure History (${ramSamples.size} samples)",
+                style = MaterialTheme.typography.labelSmall,
+                color = glass.textSecondary
+              )
+              Spacer(modifier = Modifier.height(4.dp))
+              val ramLineColor = glass.accentBlue
+              Canvas(modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                val stepX = size.width / (ramSamples.size - 1).coerceAtLeast(1)
+                val path = Path()
+                ramSamples.forEachIndexed { idx, sample ->
+                  val x = idx * stepX
+                  val y = size.height - ((sample.pressurePercent / 100f) * size.height * 0.85f) - 4f
+                  if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                  drawCircle(color = ramLineColor, radius = 3.dp.toPx(), center = Offset(x, y))
+                }
+                drawPath(path, color = ramLineColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+              }
+            }
           }
         }
 
@@ -318,7 +375,7 @@ private fun DeviceAndBatteryTab(
                   color = glass.warningAmber,
                   modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
-                GlassActionButton(text = "Allow", isPrimary = false, onClick = onRequestUsageAccess)
+                GlassActionButton(text = "Allow", isPrimary = false, compact = true, hapticsEnabled = haptics, reduceMotion = reduceMotion, onClick = onRequestUsageAccess)
               }
             }
           }
@@ -367,6 +424,9 @@ private fun VaultAndPrivacyTab(
           GlassActionButton(
             text = "Lock File",
             icon = Icons.Outlined.Add,
+            compact = true,
+            hapticsEnabled = haptics,
+            reduceMotion = reduceMotion,
             onClick = onAddFileToVault
           )
         }
@@ -388,12 +448,15 @@ private fun VaultAndPrivacyTab(
                 color = glass.textSecondary
               )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               if (state.settings.appLockEnabled) {
-                GlassActionButton(text = "Disable", isPrimary = false, onClick = onDisableAppLock)
+                GlassActionButton(text = "Disable", isPrimary = false, compact = true, hapticsEnabled = haptics, reduceMotion = reduceMotion, onClick = onDisableAppLock)
               }
               GlassActionButton(
                 text = if (state.settings.appLockEnabled) "Change" else "Set PIN",
+                compact = true,
+                hapticsEnabled = haptics,
+                reduceMotion = reduceMotion,
                 onClick = { showPinDialog = true }
               )
             }
@@ -416,6 +479,9 @@ private fun VaultAndPrivacyTab(
               text = "Clear",
               icon = Icons.Outlined.ContentPasteOff,
               isPrimary = false,
+              compact = true,
+              hapticsEnabled = haptics,
+              reduceMotion = reduceMotion,
               onClick = onClearClipboard
             )
           }
@@ -479,15 +545,27 @@ private fun VaultAndPrivacyTab(
                 )
               }
               Row {
-                IconButton(onClick = { onPreviewVaultItem(vaultItem) }) {
-                  Icon(Icons.Outlined.OpenInNew, contentDescription = "Open encrypted preview", tint = glass.accentBlue)
-                }
-                IconButton(onClick = { onRestoreVaultItem(vaultItem) }) {
-                  Icon(Icons.Outlined.RestoreFromTrash, contentDescription = "Decrypt and restore", tint = glass.accentMint)
-                }
-                IconButton(onClick = { onDeleteVaultItem(vaultItem) }) {
-                  Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete permanently", tint = glass.dangerRed)
-                }
+                TallySpringIconButton(
+                  onClick = { onPreviewVaultItem(vaultItem) },
+                  icon = Icons.Outlined.OpenInNew,
+                  contentDescription = "Open encrypted preview",
+                  tint = glass.accentBlue,
+                  reduceMotion = reduceMotion
+                )
+                TallySpringIconButton(
+                  onClick = { onRestoreVaultItem(vaultItem) },
+                  icon = Icons.Outlined.RestoreFromTrash,
+                  contentDescription = "Decrypt and restore",
+                  tint = glass.accentMint,
+                  reduceMotion = reduceMotion
+                )
+                TallySpringIconButton(
+                  onClick = { onDeleteVaultItem(vaultItem) },
+                  icon = Icons.Outlined.DeleteOutline,
+                  contentDescription = "Delete permanently",
+                  tint = glass.dangerRed,
+                  reduceMotion = reduceMotion
+                )
               }
             }
           }
@@ -503,6 +581,7 @@ private fun VaultAndPrivacyTab(
     AlertDialog(
       onDismissRequest = { showPinDialog = false },
       containerColor = glass.surfaceWhite,
+      shape = RoundedCornerShape(24.dp),
       title = { Text("Set App Lock PIN") },
       text = {
         OutlinedTextField(
@@ -512,6 +591,7 @@ private fun VaultAndPrivacyTab(
           singleLine = true,
           visualTransformation = PasswordVisualTransformation(),
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+          shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth()
         )
       },
@@ -566,7 +646,7 @@ private fun AutomationAndBackupTab(
             Text("Smart Automation", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
             Text("Background WorkManager monitors & JSON backup", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
           }
-          GlassActionButton(text = "Run Now", icon = Icons.Outlined.PlayArrow, onClick = onRunAutomationNow)
+          GlassActionButton(text = "Run Now", icon = Icons.Outlined.PlayArrow, compact = true, hapticsEnabled = haptics, reduceMotion = reduceMotion, onClick = onRunAutomationNow)
         }
       }
 
@@ -592,8 +672,8 @@ private fun AutomationAndBackupTab(
           )
           Spacer(modifier = Modifier.height(10.dp))
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassActionButton(text = "Export JSON", icon = Icons.Outlined.Upload, isPrimary = false, onClick = onExportBackup, modifier = Modifier.weight(1f))
-            GlassActionButton(text = "Import JSON", icon = Icons.Outlined.Download, isPrimary = false, onClick = onImportBackup, modifier = Modifier.weight(1f))
+            GlassActionButton(text = "Export JSON", icon = Icons.Outlined.Upload, isPrimary = false, compact = true, hapticsEnabled = haptics, reduceMotion = reduceMotion, onClick = onExportBackup, modifier = Modifier.weight(1f))
+            GlassActionButton(text = "Import JSON", icon = Icons.Outlined.Download, isPrimary = false, compact = true, hapticsEnabled = haptics, reduceMotion = reduceMotion, onClick = onImportBackup, modifier = Modifier.weight(1f))
           }
         }
       }
@@ -677,6 +757,7 @@ private fun AutomationSwitch(
   onCheckedChange: (Boolean) -> Unit
 ) {
   val glass = LocalGlassTokens.current
+  val sensory = LocalSensoryFeedback.current
   Row(
     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
@@ -688,6 +769,12 @@ private fun AutomationSwitch(
       color = glass.textPrimary,
       modifier = Modifier.weight(1f).padding(end = 10.dp)
     )
-    Switch(checked = checked, onCheckedChange = onCheckedChange)
+    Switch(
+      checked = checked,
+      onCheckedChange = { next ->
+        sensory?.toggle(next)
+        onCheckedChange(next)
+      }
+    )
   }
 }

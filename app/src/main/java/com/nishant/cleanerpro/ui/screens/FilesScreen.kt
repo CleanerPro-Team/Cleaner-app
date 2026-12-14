@@ -1,6 +1,7 @@
 package com.nishant.cleanerpro.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,9 +50,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -77,6 +76,9 @@ import com.nishant.cleanerpro.ui.CleanerUiState
 import com.nishant.cleanerpro.ui.FileManagerPaneState
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
+import com.nishant.cleanerpro.ui.components.LocalSensoryFeedback
+import com.nishant.cleanerpro.ui.components.TallyFilterChip
+import com.nishant.cleanerpro.ui.components.TallySpringIconButton
 import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
 import java.io.File
 
@@ -114,6 +116,7 @@ fun FilesScreen(
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
+  val sensory = LocalSensoryFeedback.current
   val haptics = state.settings.hapticsEnabled
   val reduceMotion = state.settings.reduceMotion
   val dualPane = state.settings.dualPaneFiles
@@ -161,23 +164,33 @@ fun FilesScreen(
           )
         }
         Row {
-          IconButton(onClick = { showCreateFolderDialog = true }) {
-            Icon(Icons.Outlined.CreateNewFolder, contentDescription = "New Folder", tint = glass.accentBlue)
-          }
-          IconButton(onClick = { onSetGridMode(!gridMode) }) {
-            Icon(
-              imageVector = if (gridMode) Icons.Outlined.ViewList else Icons.Outlined.GridView,
-              contentDescription = "Toggle grid or list view",
-              tint = glass.textPrimary
-            )
-          }
-          IconButton(onClick = { onSetDualPane(!dualPane) }) {
-            Icon(
-              imageVector = Icons.Outlined.VerticalSplit,
-              contentDescription = "Toggle dual pane",
-              tint = if (dualPane) glass.accentBlue else glass.textPrimary
-            )
-          }
+          TallySpringIconButton(
+            onClick = { showCreateFolderDialog = true },
+            icon = Icons.Outlined.CreateNewFolder,
+            contentDescription = "New Folder",
+            tint = glass.accentBlue,
+            reduceMotion = reduceMotion
+          )
+          TallySpringIconButton(
+            onClick = {
+              sensory?.toggle(!gridMode)
+              onSetGridMode(!gridMode)
+            },
+            icon = if (gridMode) Icons.Outlined.ViewList else Icons.Outlined.GridView,
+            contentDescription = "Toggle grid or list view",
+            tint = glass.textPrimary,
+            reduceMotion = reduceMotion
+          )
+          TallySpringIconButton(
+            onClick = {
+              sensory?.toggle(!dualPane)
+              onSetDualPane(!dualPane)
+            },
+            icon = Icons.Outlined.VerticalSplit,
+            contentDescription = "Toggle dual pane",
+            tint = if (dualPane) glass.accentBlue else glass.textPrimary,
+            reduceMotion = reduceMotion
+          )
         }
       }
 
@@ -189,18 +202,22 @@ fun FilesScreen(
         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = glass.textSecondary) },
         trailingIcon = {
           if (searchQuery.isNotEmpty()) {
-            IconButton(onClick = { searchQuery = "" }) {
-              Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = glass.textSecondary)
-            }
+            TallySpringIconButton(
+              onClick = { searchQuery = "" },
+              icon = Icons.Outlined.Close,
+              contentDescription = "Clear",
+              tint = glass.textSecondary,
+              reduceMotion = reduceMotion
+            )
           }
         },
         singleLine = true,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = OutlinedTextFieldDefaults.colors(
           focusedContainerColor = glass.glassCard,
           unfocusedContainerColor = glass.glassCard,
           focusedBorderColor = glass.accentBlue,
-          unfocusedBorderColor = glass.hairline
+          unfocusedBorderColor = glass.hairlineStrong
         ),
         modifier = Modifier.fillMaxWidth()
       )
@@ -211,64 +228,71 @@ fun FilesScreen(
           val path = vol.path
           if (!path.isNullOrBlank()) {
             item(key = "vol_${vol.id}") {
-              FilterChip(
+              TallyFilterChip(
                 selected = activePane.currentPath.startsWith(path) && activePane.activeSafUri == null,
-                onClick = { onBrowsePath(targetIsSecondary, path) },
-                label = { Text(if (vol.isRemovable) "${vol.label} (SD)" else "Internal") }
+                label = if (vol.isRemovable) "${vol.label} (SD)" else "Internal",
+                reduceMotion = reduceMotion,
+                onClick = { onBrowsePath(targetIsSecondary, path) }
               )
             }
           }
         }
         state.permissions.grantedSafTrees.forEach { tree ->
           item(key = "saf_${tree.treeUri}") {
-            FilterChip(
+            TallyFilterChip(
               selected = activePane.activeSafUri == tree.treeUri,
-              onClick = { onBrowseSafTree(targetIsSecondary, tree.treeUri, tree.displayName) },
-              label = { Text(tree.displayName) }
+              label = tree.displayName,
+              reduceMotion = reduceMotion,
+              onClick = { onBrowseSafTree(targetIsSecondary, tree.treeUri, tree.displayName) }
             )
           }
         }
         state.favoriteFolders.forEach { fav ->
           item(key = "fav_${fav.pathOrUri}") {
-            FilterChip(
+            TallyFilterChip(
               selected = activePane.currentPath == fav.pathOrUri || activePane.activeSafUri == fav.pathOrUri,
+              label = fav.displayName,
+              leadingIcon = Icons.Outlined.Star,
+              reduceMotion = reduceMotion,
               onClick = {
                 if (fav.isSafTree) onBrowseSafTree(targetIsSecondary, fav.pathOrUri, fav.displayName)
                 else onBrowsePath(targetIsSecondary, fav.pathOrUri)
-              },
-              leadingIcon = { Icon(Icons.Outlined.Star, contentDescription = null, modifier = Modifier.size(15.dp)) },
-              label = { Text(fav.displayName) }
+              }
             )
           }
         }
         items(FileSortOption.entries) { opt ->
-          FilterChip(
+          TallyFilterChip(
             selected = sortOption == opt,
-            onClick = { sortOption = opt },
-            label = { Text("Sort: ${opt.label}") }
+            label = "Sort: ${opt.label}",
+            reduceMotion = reduceMotion,
+            onClick = { sortOption = opt }
           )
         }
         item {
-          FilterChip(
+          TallyFilterChip(
             selected = false,
-            onClick = onAddSafFolder,
-            leadingIcon = { Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp)) },
-            label = { Text("+ Folder") }
+            label = "+ Folder",
+            leadingIcon = Icons.Outlined.FolderOpen,
+            reduceMotion = reduceMotion,
+            onClick = onAddSafFolder
           )
         }
       }
 
       if (dualPane) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          FilterChip(
+          TallyFilterChip(
             selected = activePaneIdx == 0,
-            onClick = { activePaneIdx = 0 },
-            label = { Text("Pane A: ${File(state.primaryPane.currentPath).name.ifBlank { "Root" }}") }
+            label = "Pane A: ${File(state.primaryPane.currentPath).name.ifBlank { "Root" }}",
+            reduceMotion = reduceMotion,
+            onClick = { activePaneIdx = 0 }
           )
-          FilterChip(
+          TallyFilterChip(
             selected = activePaneIdx == 1,
-            onClick = { activePaneIdx = 1 },
-            label = { Text("Pane B: ${File(state.secondaryPane.currentPath).name.ifBlank { "Root" }}") }
+            label = "Pane B: ${File(state.secondaryPane.currentPath).name.ifBlank { "Root" }}",
+            reduceMotion = reduceMotion,
+            onClick = { activePaneIdx = 1 }
           )
         }
       }
@@ -419,6 +443,9 @@ fun FilesScreen(
                     text = if (targetIsSecondary) "Copy → A" else "Copy → B",
                     icon = Icons.Outlined.ContentCopy,
                     isPrimary = false,
+                    compact = true,
+                    hapticsEnabled = haptics,
+                    reduceMotion = reduceMotion,
                     onClick = { onCopyOrMoveBetweenPanes(targetIsSecondary, false) }
                   )
                 }
@@ -427,6 +454,9 @@ fun FilesScreen(
                     text = if (targetIsSecondary) "Move → A" else "Move → B",
                     icon = Icons.Outlined.DriveFileMove,
                     isPrimary = false,
+                    compact = true,
+                    hapticsEnabled = haptics,
+                    reduceMotion = reduceMotion,
                     onClick = { onCopyOrMoveBetweenPanes(targetIsSecondary, true) }
                   )
                 }
@@ -436,6 +466,9 @@ fun FilesScreen(
                   text = "Batch Rename",
                   icon = Icons.Outlined.DriveFileRenameOutline,
                   isPrimary = false,
+                  compact = true,
+                  hapticsEnabled = haptics,
+                  reduceMotion = reduceMotion,
                   onClick = { showBatchRenameDialog = true }
                 )
               }
@@ -444,6 +477,9 @@ fun FilesScreen(
                   text = "ZIP",
                   icon = Icons.Outlined.Archive,
                   isPrimary = false,
+                  compact = true,
+                  hapticsEnabled = haptics,
+                  reduceMotion = reduceMotion,
                   onClick = { showZipDialog = true }
                 )
               }
@@ -452,6 +488,9 @@ fun FilesScreen(
                   text = "Trash",
                   icon = Icons.Outlined.DeleteOutline,
                   isDestructive = true,
+                  compact = true,
+                  hapticsEnabled = haptics,
+                  reduceMotion = reduceMotion,
                   onClick = { onMoveSelectedToTrash(targetIsSecondary) }
                 )
               }
@@ -470,6 +509,7 @@ fun FilesScreen(
     AlertDialog(
       onDismissRequest = { showCreateFolderDialog = false },
       containerColor = glass.surfaceWhite,
+      shape = RoundedCornerShape(24.dp),
       title = { Text("Create New Folder") },
       text = {
         OutlinedTextField(
@@ -477,6 +517,7 @@ fun FilesScreen(
           onValueChange = { folderName = it },
           label = { Text("Folder Name") },
           singleLine = true,
+          shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth()
         )
       },
@@ -498,6 +539,7 @@ fun FilesScreen(
     AlertDialog(
       onDismissRequest = { renameTarget = null },
       containerColor = glass.surfaceWhite,
+      shape = RoundedCornerShape(24.dp),
       title = { Text("Rename Item") },
       text = {
         OutlinedTextField(
@@ -505,6 +547,7 @@ fun FilesScreen(
           onValueChange = { newName = it },
           label = { Text("New Name") },
           singleLine = true,
+          shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth()
         )
       },
@@ -526,6 +569,7 @@ fun FilesScreen(
     AlertDialog(
       onDismissRequest = { showBatchRenameDialog = false },
       containerColor = glass.surfaceWhite,
+      shape = RoundedCornerShape(24.dp),
       title = { Text("Batch Rename Selected") },
       text = {
         OutlinedTextField(
@@ -533,6 +577,7 @@ fun FilesScreen(
           onValueChange = { prefix = it },
           label = { Text("Prefix (creates Prefix_1, Prefix_2…)") },
           singleLine = true,
+          shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth()
         )
       },
@@ -554,6 +599,7 @@ fun FilesScreen(
     AlertDialog(
       onDismissRequest = { showZipDialog = false },
       containerColor = glass.surfaceWhite,
+      shape = RoundedCornerShape(24.dp),
       title = { Text("Compress to ZIP") },
       text = {
         OutlinedTextField(
@@ -561,6 +607,7 @@ fun FilesScreen(
           onValueChange = { zipName = it },
           label = { Text("ZIP File Name") },
           singleLine = true,
+          shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth()
         )
       },
@@ -581,6 +628,7 @@ fun FilesScreen(
     AlertDialog(
       onDismissRequest = onDismissArchiveInspect,
       containerColor = glass.surfaceWhite,
+      shape = RoundedCornerShape(24.dp),
       title = { Text(inspect.formatLabel) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -650,10 +698,12 @@ private fun FileBrowserPaneView(
     }
   }
 
+  val paneShape = RoundedCornerShape(24.dp)
   Column(
     modifier = modifier
-      .clip(RoundedCornerShape(22.dp))
-      .background(if (isFocused) glass.glassCard else glass.surfaceSoft.copy(alpha = 0.5f))
+      .clip(paneShape)
+      .background(if (isFocused) glass.glassCard else glass.surfaceSoft.copy(alpha = 0.55f))
+      .border(1.5.dp, if (isFocused) glass.hairlineStrong else glass.hairline, paneShape)
       .clickable { onFocus() }
       .padding(10.dp)
   ) {
@@ -667,9 +717,13 @@ private fun FileBrowserPaneView(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.weight(1f)
       ) {
-        IconButton(onClick = onNavigateUp) {
-          Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Parent folder", tint = glass.textPrimary)
-        }
+        TallySpringIconButton(
+          onClick = onNavigateUp,
+          icon = Icons.AutoMirrored.Outlined.ArrowBack,
+          contentDescription = "Parent folder",
+          tint = glass.textPrimary,
+          reduceMotion = reduceMotion
+        )
         Column(modifier = Modifier.weight(1f)) {
           Text(
             text = "$title • ${File(pane.currentPath).name.ifBlank { pane.currentPath }}",
@@ -687,13 +741,13 @@ private fun FileBrowserPaneView(
           )
         }
       }
-      IconButton(onClick = onToggleFavorite) {
-        Icon(
-          imageVector = if (isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
-          contentDescription = "Favorite folder",
-          tint = if (isFavorite) glass.warningAmber else glass.textSecondary
-        )
-      }
+      TallySpringIconButton(
+        onClick = onToggleFavorite,
+        icon = if (isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+        contentDescription = "Favorite folder",
+        tint = if (isFavorite) glass.warningAmber else glass.textSecondary,
+        reduceMotion = reduceMotion
+      )
     }
 
     if (!pane.errorMessage.isNullOrBlank()) {
@@ -821,9 +875,13 @@ private fun FileEntryRow(
         )
       }
       Box {
-        IconButton(onClick = { showMenu = true }) {
-          Icon(Icons.Outlined.MoreVert, contentDescription = "More file actions", tint = glass.textSecondary)
-        }
+        TallySpringIconButton(
+          onClick = { showMenu = true },
+          icon = Icons.Outlined.MoreVert,
+          contentDescription = "More file actions",
+          tint = glass.textSecondary,
+          reduceMotion = reduceMotion
+        )
         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
           DropdownMenuItem(
             text = { Text("Rename") },

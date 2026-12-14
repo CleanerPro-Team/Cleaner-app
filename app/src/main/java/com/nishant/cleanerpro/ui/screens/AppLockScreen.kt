@@ -53,7 +53,7 @@ fun AppLockScreen(
   ) {
     GlassCard(
       elevated = true,
-      cornerRadius = 32.dp,
+      cornerRadius = 24.dp,
       modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth()
     ) {
       Column(
@@ -99,7 +99,7 @@ fun AppLockScreen(
           singleLine = true,
           visualTransformation = PasswordVisualTransformation(),
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-          shape = RoundedCornerShape(18.dp),
+          shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth()
         )
         if (!errorMsg.isNullOrBlank()) {

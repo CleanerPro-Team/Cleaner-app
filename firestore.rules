@@ -1,0 +1,149 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserCloudProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.displayName is string &&
+             data.displayName.size() <= 60 &&
+             (!('email' in data) || (data.email is string && data.email.size() >= 3 && data.email.size() <= 160)) &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() >= 6 && data.phoneNumber.size() <= 32)) &&
+             data.authProvider is string &&
+             data.authProvider in ['google', 'phone'] &&
+             data.deviceLabel is string &&
+             data.deviceLabel.size() >= 1 &&
+             data.deviceLabel.size() <= 40 &&
+             data.avatarId is int &&
+             data.avatarId >= 0 &&
+             data.avatarId <= 5 &&
+             data.storageGoalFreeGb is int &&
+             data.storageGoalFreeGb >= 2 &&
+             data.storageGoalFreeGb <= 64 &&
+             data.themeMode is string &&
+             data.themeMode in ['LIGHT', 'DARK', 'SYSTEM'] &&
+             data.greetingStyle is string &&
+             data.greetingStyle.size() >= 1 &&
+             data.greetingStyle.size() <= 32 &&
+             data.largeFileThresholdMb is int &&
+             data.largeFileThresholdMb >= 5 &&
+             data.largeFileThresholdMb <= 2048;
+    }
+
+    function isValidCloudCleanupLog(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.deviceLabel is string &&
+             data.deviceLabel.size() >= 1 &&
+             data.deviceLabel.size() <= 40 &&
+             data.categorySummary is string &&
+             data.categorySummary.size() >= 1 &&
+             data.categorySummary.size() <= 120 &&
+             data.deletedCount is int &&
+             data.deletedCount >= 0 &&
+             data.deletedCount <= 500000 &&
+             data.reclaimedBytes is int &&
+             data.reclaimedBytes >= 0;
+    }
+
+    // Owner-isolated user profile document (includes email/phone PII -> owner get only, no collection list)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'authProvider', 'deviceLabel',
+                         'avatarId', 'storageGoalFreeGb', 'themeMode', 'greetingStyle',
+                         'largeFileThresholdMb', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'phoneNumber', 'authProvider',
+                         'deviceLabel', 'avatarId', 'storageGoalFreeGb', 'themeMode',
+                         'greetingStyle', 'largeFileThresholdMb', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidUserCloudProfile(incoming());
+
+      allow update: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserCloudProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'phoneNumber', 'authProvider',
+                         'deviceLabel', 'avatarId', 'storageGoalFreeGb', 'themeMode',
+                         'greetingStyle', 'largeFileThresholdMb', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // User-scoped cleanup milestone logs
+      match /cleanupLogs/{logId} {
+        allow get: if isValidId(userId) && isValidId(logId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isValidId(userId) &&
+                         isValidId(logId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'deviceLabel', 'categorySummary',
+                           'deletedCount', 'reclaimedBytes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'deviceLabel', 'categorySummary',
+                           'deletedCount', 'reclaimedBytes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidCloudCleanupLog(incoming());
+
+        allow update: if isValidId(userId) &&
+                         isValidId(logId) &&
+                         isOwner(userId) &&
+                         isValidCloudCleanupLog(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'deviceLabel', 'categorySummary', 'deletedCount', 'reclaimedBytes', 'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(userId) && isValidId(logId) && isOwner(userId);
+      }
+    }
+  }
+}

@@ -10,6 +10,10 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.nishant.cleanerpro.domain.model.GreetingStyle
+import com.nishant.cleanerpro.domain.model.HapticStrength
+import com.nishant.cleanerpro.domain.model.SoundTheme
+import com.nishant.cleanerpro.engine.AppResilienceBrain
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -27,6 +31,7 @@ enum class AppThemeMode(val label: String) {
 }
 
 data class CleanerSettings(
+  val schemaVersion: Int = AppResilienceBrain.CURRENT_SETTINGS_SCHEMA_VERSION,
   val profileName: String = "",
   val deviceLabel: String = "My Phone",
   val avatarId: Int = 0,
@@ -34,10 +39,18 @@ data class CleanerSettings(
   val isLocalAccountConfigured: Boolean = false,
   val themeMode: AppThemeMode = AppThemeMode.LIGHT,
   val hapticsEnabled: Boolean = true,
+  val hapticStrength: HapticStrength = HapticStrength.CRISP,
   val soundEffectsEnabled: Boolean = true,
+  val soundTheme: SoundTheme = SoundTheme.CRISP_GLASS,
+  val openingAnimationEnabled: Boolean = true,
+  val greetingStyle: GreetingStyle = GreetingStyle.ADAPTIVE,
   val reduceMotion: Boolean = false,
   val remindersEnabled: Boolean = false,
   val reminderIntervalDays: Int = 3,
+  val reminderHour: Int = 9,
+  val reminderMinute: Int = 0,
+  val lastReminderSentMillis: Long = 0L,
+  val launchCount: Int = 0,
   val batteryFriendlyScheduling: Boolean = true,
   val weeklyReportEnabled: Boolean = true,
   val largeFileAlertEnabled: Boolean = true,
@@ -58,6 +71,7 @@ data class CleanerSettings(
 
 class CleanerPreferences(private val context: Context) {
   private object Keys {
+    val SCHEMA_VERSION = intPreferencesKey("settings_schema_version")
     val PROFILE_NAME = stringPreferencesKey("profile_name")
     val DEVICE_LABEL = stringPreferencesKey("device_label")
     val AVATAR_ID = intPreferencesKey("avatar_id")
@@ -65,10 +79,18 @@ class CleanerPreferences(private val context: Context) {
     val LOCAL_ACCOUNT_CONFIGURED = booleanPreferencesKey("local_account_configured")
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+    val HAPTIC_STRENGTH = stringPreferencesKey("haptic_strength")
     val SOUND_EFFECTS_ENABLED = booleanPreferencesKey("sound_effects_enabled")
+    val SOUND_THEME = stringPreferencesKey("sound_theme")
+    val OPENING_ANIMATION_ENABLED = booleanPreferencesKey("opening_animation_enabled")
+    val GREETING_STYLE = stringPreferencesKey("greeting_style")
     val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
     val REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
     val REMINDER_INTERVAL_DAYS = intPreferencesKey("reminder_interval_days")
+    val REMINDER_HOUR = intPreferencesKey("reminder_hour")
+    val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
+    val LAST_REMINDER_SENT_MILLIS = longPreferencesKey("last_reminder_sent_millis")
+    val LAUNCH_COUNT = intPreferencesKey("launch_count")
     val BATTERY_FRIENDLY_SCHED = booleanPreferencesKey("battery_friendly_sched")
     val WEEKLY_REPORT_ENABLED = booleanPreferencesKey("weekly_report_enabled")
     val LARGE_FILE_ALERT_ENABLED = booleanPreferencesKey("large_file_alert_enabled")
@@ -90,8 +112,13 @@ class CleanerPreferences(private val context: Context) {
 
   val settingsFlow: Flow<CleanerSettings> = context.cleanerDataStore.data.map { prefs ->
     val modeName = prefs[Keys.THEME_MODE] ?: AppThemeMode.LIGHT.name
+    val hapticName = prefs[Keys.HAPTIC_STRENGTH] ?: HapticStrength.CRISP.name
+    val soundThemeName = prefs[Keys.SOUND_THEME] ?: SoundTheme.CRISP_GLASS.name
+    val greetingName = prefs[Keys.GREETING_STYLE] ?: GreetingStyle.ADAPTIVE.name
     val pinHash = prefs[Keys.APP_LOCK_PIN_HASH].orEmpty()
+
     CleanerSettings(
+      schemaVersion = (prefs[Keys.SCHEMA_VERSION] ?: AppResilienceBrain.CURRENT_SETTINGS_SCHEMA_VERSION),
       profileName = prefs[Keys.PROFILE_NAME]?.trim().orEmpty(),
       deviceLabel = prefs[Keys.DEVICE_LABEL]?.takeIf { it.isNotBlank() } ?: "My Phone",
       avatarId = (prefs[Keys.AVATAR_ID] ?: 0).coerceIn(0, 5),
@@ -99,10 +126,18 @@ class CleanerPreferences(private val context: Context) {
       isLocalAccountConfigured = prefs[Keys.LOCAL_ACCOUNT_CONFIGURED] ?: false,
       themeMode = runCatching { AppThemeMode.valueOf(modeName) }.getOrDefault(AppThemeMode.LIGHT),
       hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+      hapticStrength = runCatching { HapticStrength.valueOf(hapticName) }.getOrDefault(HapticStrength.CRISP),
       soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS_ENABLED] ?: true,
+      soundTheme = runCatching { SoundTheme.valueOf(soundThemeName) }.getOrDefault(SoundTheme.CRISP_GLASS),
+      openingAnimationEnabled = prefs[Keys.OPENING_ANIMATION_ENABLED] ?: true,
+      greetingStyle = runCatching { GreetingStyle.valueOf(greetingName) }.getOrDefault(GreetingStyle.ADAPTIVE),
       reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false,
       remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: false,
-      reminderIntervalDays = prefs[Keys.REMINDER_INTERVAL_DAYS] ?: 3,
+      reminderIntervalDays = (prefs[Keys.REMINDER_INTERVAL_DAYS] ?: 3).coerceIn(1, 30),
+      reminderHour = (prefs[Keys.REMINDER_HOUR] ?: 9).coerceIn(0, 23),
+      reminderMinute = (prefs[Keys.REMINDER_MINUTE] ?: 0).coerceIn(0, 59),
+      lastReminderSentMillis = prefs[Keys.LAST_REMINDER_SENT_MILLIS] ?: 0L,
+      launchCount = (prefs[Keys.LAUNCH_COUNT] ?: 0).coerceAtLeast(0),
       batteryFriendlyScheduling = prefs[Keys.BATTERY_FRIENDLY_SCHED] ?: true,
       weeklyReportEnabled = prefs[Keys.WEEKLY_REPORT_ENABLED] ?: true,
       largeFileAlertEnabled = prefs[Keys.LARGE_FILE_ALERT_ENABLED] ?: true,
@@ -112,14 +147,22 @@ class CleanerPreferences(private val context: Context) {
       appLockEnabled = (prefs[Keys.APP_LOCK_ENABLED] ?: false) && pinHash.isNotEmpty(),
       hasAppLockPin = pinHash.isNotEmpty(),
       hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
-      largeFileThresholdBytes = prefs[Keys.LARGE_THRESHOLD_BYTES] ?: (50L * 1024L * 1024L),
-      oldDownloadThresholdDays = prefs[Keys.OLD_DOWNLOAD_DAYS] ?: 30,
-      screenshotAgeDays = prefs[Keys.SCREENSHOT_AGE_DAYS] ?: 30,
+      largeFileThresholdBytes = (prefs[Keys.LARGE_THRESHOLD_BYTES] ?: (50L * 1024L * 1024L))
+        .coerceIn(5L * 1024L * 1024L, 2L * 1024L * 1024L * 1024L),
+      oldDownloadThresholdDays = (prefs[Keys.OLD_DOWNLOAD_DAYS] ?: 30).coerceIn(7, 365),
+      screenshotAgeDays = (prefs[Keys.SCREENSHOT_AGE_DAYS] ?: 30).coerceIn(7, 365),
       includeEmptyDirs = prefs[Keys.INCLUDE_EMPTY_DIRS] ?: true,
       showSystemApps = prefs[Keys.SHOW_SYSTEM_APPS] ?: false,
       dualPaneFiles = prefs[Keys.DUAL_PANE_FILES] ?: false,
       fileGridMode = prefs[Keys.FILE_GRID_MODE] ?: false
     )
+  }
+
+  suspend fun incrementLaunchCountAndMigrateSchema() {
+    context.cleanerDataStore.edit { prefs ->
+      prefs[Keys.SCHEMA_VERSION] = AppResilienceBrain.CURRENT_SETTINGS_SCHEMA_VERSION
+      prefs[Keys.LAUNCH_COUNT] = (prefs[Keys.LAUNCH_COUNT] ?: 0) + 1
+    }
   }
 
   suspend fun saveLocalAccount(
@@ -129,8 +172,8 @@ class CleanerPreferences(private val context: Context) {
     storageGoalFreeGb: Int
   ) {
     context.cleanerDataStore.edit { prefs ->
-      prefs[Keys.PROFILE_NAME] = name.trim()
-      prefs[Keys.DEVICE_LABEL] = deviceLabel.trim().ifBlank { "My Phone" }
+      prefs[Keys.PROFILE_NAME] = name.trim().take(28)
+      prefs[Keys.DEVICE_LABEL] = deviceLabel.trim().ifBlank { "My Phone" }.take(28)
       prefs[Keys.AVATAR_ID] = avatarId.coerceIn(0, 5)
       prefs[Keys.STORAGE_GOAL_FREE_GB] = storageGoalFreeGb.coerceIn(2, 64)
       prefs[Keys.LOCAL_ACCOUNT_CONFIGURED] = name.trim().isNotEmpty()
@@ -149,7 +192,7 @@ class CleanerPreferences(private val context: Context) {
 
   suspend fun setProfileName(name: String) {
     context.cleanerDataStore.edit {
-      val trimmed = name.trim()
+      val trimmed = name.trim().take(28)
       it[Keys.PROFILE_NAME] = trimmed
       it[Keys.LOCAL_ACCOUNT_CONFIGURED] = trimmed.isNotEmpty()
     }
@@ -163,8 +206,24 @@ class CleanerPreferences(private val context: Context) {
     context.cleanerDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
   }
 
+  suspend fun setHapticStrength(strength: HapticStrength) {
+    context.cleanerDataStore.edit { it[Keys.HAPTIC_STRENGTH] = strength.name }
+  }
+
   suspend fun setSoundEffectsEnabled(enabled: Boolean) {
     context.cleanerDataStore.edit { it[Keys.SOUND_EFFECTS_ENABLED] = enabled }
+  }
+
+  suspend fun setSoundTheme(theme: SoundTheme) {
+    context.cleanerDataStore.edit { it[Keys.SOUND_THEME] = theme.name }
+  }
+
+  suspend fun setOpeningAnimationEnabled(enabled: Boolean) {
+    context.cleanerDataStore.edit { it[Keys.OPENING_ANIMATION_ENABLED] = enabled }
+  }
+
+  suspend fun setGreetingStyle(style: GreetingStyle) {
+    context.cleanerDataStore.edit { it[Keys.GREETING_STYLE] = style.name }
   }
 
   suspend fun setReduceMotion(reduce: Boolean) {
@@ -176,7 +235,18 @@ class CleanerPreferences(private val context: Context) {
   }
 
   suspend fun setReminderIntervalDays(days: Int) {
-    context.cleanerDataStore.edit { it[Keys.REMINDER_INTERVAL_DAYS] = days }
+    context.cleanerDataStore.edit { it[Keys.REMINDER_INTERVAL_DAYS] = days.coerceIn(1, 30) }
+  }
+
+  suspend fun setReminderTime(hour: Int, minute: Int) {
+    context.cleanerDataStore.edit {
+      it[Keys.REMINDER_HOUR] = hour.coerceIn(0, 23)
+      it[Keys.REMINDER_MINUTE] = minute.coerceIn(0, 59)
+    }
+  }
+
+  suspend fun recordReminderSent(timestampMillis: Long = System.currentTimeMillis()) {
+    context.cleanerDataStore.edit { it[Keys.LAST_REMINDER_SENT_MILLIS] = timestampMillis }
   }
 
   suspend fun setBatteryFriendlyScheduling(enabled: Boolean) {
@@ -248,15 +318,15 @@ class CleanerPreferences(private val context: Context) {
   }
 
   suspend fun setLargeFileThresholdBytes(bytes: Long) {
-    context.cleanerDataStore.edit { it[Keys.LARGE_THRESHOLD_BYTES] = bytes }
+    context.cleanerDataStore.edit { it[Keys.LARGE_THRESHOLD_BYTES] = bytes.coerceAtLeast(5L * 1024L * 1024L) }
   }
 
   suspend fun setOldDownloadThresholdDays(days: Int) {
-    context.cleanerDataStore.edit { it[Keys.OLD_DOWNLOAD_DAYS] = days }
+    context.cleanerDataStore.edit { it[Keys.OLD_DOWNLOAD_DAYS] = days.coerceIn(7, 365) }
   }
 
   suspend fun setScreenshotAgeDays(days: Int) {
-    context.cleanerDataStore.edit { it[Keys.SCREENSHOT_AGE_DAYS] = days }
+    context.cleanerDataStore.edit { it[Keys.SCREENSHOT_AGE_DAYS] = days.coerceIn(7, 365) }
   }
 
   suspend fun setIncludeEmptyDirs(include: Boolean) {

@@ -50,7 +50,10 @@ data class IndexedFileEntity(
   val riskClassification: String,
   val riskReason: String,
   val sha256Hash: String?,
-  val cleanupScore: Int = 0
+  val cleanupScore: Int = 0,
+  val confidencePercent: Int = 50,
+  val confidenceLabel: String = "Medium",
+  val detectionSource: String = "Rules"
 )
 
 @Entity(tableName = "cleanup_history")
@@ -74,7 +77,10 @@ data class SafTreeEntity(
   val grantedAtMillis: Long
 )
 
-@Entity(tableName = "storage_snapshots")
+@Entity(
+  tableName = "storage_snapshots",
+  indices = [Index(value = ["timestampMillis"])]
+)
 data class StorageSnapshotEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val timestampMillis: Long,
@@ -117,7 +123,10 @@ data class FavoriteFolderEntity(
   val addedAtMillis: Long
 )
 
-@Entity(tableName = "battery_telemetry")
+@Entity(
+  tableName = "battery_telemetry",
+  indices = [Index(value = ["timestampMillis"])]
+)
 data class BatteryTelemetryEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val timestampMillis: Long,
@@ -126,6 +135,19 @@ data class BatteryTelemetryEntity(
   val statusLabel: String,
   val plugLabel: String,
   val voltageMv: Int
+)
+
+@Entity(
+  tableName = "ram_telemetry",
+  indices = [Index(value = ["timestampMillis"])]
+)
+data class RamTelemetryEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val timestampMillis: Long,
+  val totalRamBytes: Long,
+  val availRamBytes: Long,
+  val usedRamBytes: Long,
+  val pressurePercent: Int
 )
 
 @Entity(tableName = "automation_alerts")
@@ -154,10 +176,13 @@ fun IndexedFileEntity.toDomain(): IndexedFileItem =
       .getOrDefault(AccessSource.MEDIA_STORE),
     isDirectory = isDirectory,
     riskClassification = runCatching { RiskClassification.valueOf(riskClassification) }
-      .getOrDefault(RiskClassification.REVIEW_REQUIRED),
+      .getOrDefault(RiskClassification.PROTECTED),
     riskReason = riskReason,
     sha256Hash = sha256Hash,
-    cleanupScore = cleanupScore
+    cleanupScore = cleanupScore,
+    confidencePercent = confidencePercent,
+    confidenceLabel = confidenceLabel,
+    detectionSource = detectionSource
   )
 
 fun IndexedFileItem.toEntity(sessionId: Long): IndexedFileEntity =
@@ -178,7 +203,10 @@ fun IndexedFileItem.toEntity(sessionId: Long): IndexedFileEntity =
     riskClassification = riskClassification.name,
     riskReason = riskReason,
     sha256Hash = sha256Hash,
-    cleanupScore = cleanupScore
+    cleanupScore = cleanupScore,
+    confidencePercent = confidencePercent,
+    confidenceLabel = confidenceLabel,
+    detectionSource = detectionSource
   )
 
 fun SafTreeEntity.toDomain(): SafTreeGrant =

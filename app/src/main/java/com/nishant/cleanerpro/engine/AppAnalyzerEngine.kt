@@ -12,12 +12,19 @@ import android.os.Process
 import android.provider.Settings
 import com.nishant.cleanerpro.domain.model.InstalledAppInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 class AppAnalyzerEngine(
   private val context: Context,
   private val permissionChecker: PermissionChecker
 ) {
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  private val queryDispatcher = Dispatchers.IO.limitedParallelism(4)
 
   companion object {
     private val SENSITIVE_PERMISSIONS = mapOf(
@@ -62,91 +69,92 @@ class AppAnalyzerEngine(
         info.activityInfo?.packageName?.let { uniquePackages.add(it) }
       }
 
-      val results = mutableListOf<InstalledAppInfo>()
-      for (pkg in uniquePackages) {
-        val pkgInfo = try {
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageInfo(
-              pkg,
-              PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
-            )
-          } else {
-            @Suppress("DEPRECATION")
-            pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
-          }
-        } catch (_: Exception) {
-          null
-        } ?: continue
-
-        val appInfo = pkgInfo.applicationInfo ?: continue
-        val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-        if (!includeSystemApps && isSystem) continue
-
-        val appName = appInfo.loadLabel(pm).toString()
-        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-          pkgInfo.longVersionCode
-        } else {
-          @Suppress("DEPRECATION")
-          pkgInfo.versionCode.toLong()
-        }
-
-        val reqPerms = pkgInfo.requestedPermissions?.toList().orEmpty()
-        val sensitive = reqPerms.mapNotNull { SENSITIVE_PERMISSIONS[it] }.distinct()
-
-        var appBytes: Long? = null
-        var dataBytes: Long? = null
-        var cacheBytes: Long? = null
-        var extCacheBytes: Long? = null
-        var statsAvailable = false
-        var unavailableReason: String? = null
-
-        val canQuerySelf = pkg == context.packageName
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && statsManager != null && (usageGranted || canQuerySelf)) {
-          try {
-            val uuid = appInfo.storageUuid
-            val stats = statsManager.queryStatsForPackage(uuid, pkg, Process.myUserHandle())
-            appBytes = stats.appBytes
-            dataBytes = stats.dataBytes
-            cacheBytes = stats.cacheBytes
-            extCacheBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-              stats.externalCacheBytes
-            } else {
+      val results = coroutineScope {
+        uniquePackages.map { pkg ->
+          async(queryDispatcher) {
+            val pkgInfo = try {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(
+                  pkg,
+                  PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
+                )
+              } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
+              }
+            } catch (_: Exception) {
               null
-            }
-            statsAvailable = true
-          } catch (_: SecurityException) {
-            unavailableReason = "Usage Access required"
-          } catch (_: Exception) {
-            unavailableReason = "Storage stats unavailable on this volume"
-          }
-        } else {
-          unavailableReason = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            "Requires Android 8.0+"
-          } else {
-            "Usage Access not granted"
-          }
-        }
+            } ?: return@async null
 
-        results.add(
-          InstalledAppInfo(
-            packageName = pkg,
-            appName = appName,
-            versionName = pkgInfo.versionName,
-            versionCode = versionCode,
-            firstInstallTime = pkgInfo.firstInstallTime,
-            lastUpdateTime = pkgInfo.lastUpdateTime,
-            isSystemApp = isSystem,
-            appBytes = appBytes,
-            dataBytes = dataBytes,
-            cacheBytes = cacheBytes,
-            externalCacheBytes = extCacheBytes,
-            statsAvailable = statsAvailable,
-            statsUnavailableReason = unavailableReason,
-            lastTimeUsedMillis = lastUsedMap[pkg]?.takeIf { it > 0L },
-            requestedPermissions = reqPerms,
-            sensitivePermissions = sensitive
-          )
-        )
+            val appInfo = pkgInfo.applicationInfo ?: return@async null
+            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            if (!includeSystemApps && isSystem) return@async null
+
+            val appName = appInfo.loadLabel(pm).toString()
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+              pkgInfo.longVersionCode
+            } else {
+              @Suppress("DEPRECATION")
+              pkgInfo.versionCode.toLong()
+            }
+
+            val reqPerms = pkgInfo.requestedPermissions?.toList().orEmpty()
+            val sensitive = reqPerms.mapNotNull { SENSITIVE_PERMISSIONS[it] }.distinct()
+
+            var appBytes: Long? = null
+            var dataBytes: Long? = null
+            var cacheBytes: Long? = null
+            var extCacheBytes: Long? = null
+            var statsAvailable = false
+            var unavailableReason: String? = null
+
+            val canQuerySelf = pkg == context.packageName
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && statsManager != null && (usageGranted || canQuerySelf)) {
+              try {
+                val uuid = appInfo.storageUuid
+                val stats = statsManager.queryStatsForPackage(uuid, pkg, Process.myUserHandle())
+                appBytes = stats.appBytes
+                dataBytes = stats.dataBytes
+                cacheBytes = stats.cacheBytes
+                extCacheBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                  stats.externalCacheBytes
+                } else {
+                  null
+                }
+                statsAvailable = true
+              } catch (_: SecurityException) {
+                unavailableReason = "Usage Access required"
+              } catch (_: Exception) {
+                unavailableReason = "Storage stats unavailable on this volume"
+              }
+            } else {
+              unavailableReason = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                "Requires Android 8.0+"
+              } else {
+                "Usage Access not granted"
+              }
+            }
+
+            InstalledAppInfo(
+              packageName = pkg,
+              appName = appName,
+              versionName = pkgInfo.versionName,
+              versionCode = versionCode,
+              firstInstallTime = pkgInfo.firstInstallTime,
+              lastUpdateTime = pkgInfo.lastUpdateTime,
+              isSystemApp = isSystem,
+              appBytes = appBytes,
+              dataBytes = dataBytes,
+              cacheBytes = cacheBytes,
+              externalCacheBytes = extCacheBytes,
+              statsAvailable = statsAvailable,
+              statsUnavailableReason = unavailableReason,
+              lastTimeUsedMillis = lastUsedMap[pkg]?.takeIf { it > 0L },
+              requestedPermissions = reqPerms,
+              sensitivePermissions = sensitive
+            )
+          }
+        }.awaitAll().filterNotNull()
       }
 
       results.sortedWith(

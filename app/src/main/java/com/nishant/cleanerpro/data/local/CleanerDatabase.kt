@@ -18,9 +18,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     VaultItemEntity::class,
     FavoriteFolderEntity::class,
     BatteryTelemetryEntity::class,
+    RamTelemetryEntity::class,
     AutomationAlertEntity::class
   ],
-  version = 3,
+  version = 5,
   exportSchema = false
 )
 abstract class CleanerDatabase : RoomDatabase() {
@@ -32,6 +33,7 @@ abstract class CleanerDatabase : RoomDatabase() {
   abstract fun vaultDao(): VaultDao
   abstract fun favoriteFolderDao(): FavoriteFolderDao
   abstract fun batteryTelemetryDao(): BatteryTelemetryDao
+  abstract fun ramTelemetryDao(): RamTelemetryDao
   abstract fun automationAlertDao(): AutomationAlertDao
 
   companion object {
@@ -119,6 +121,34 @@ abstract class CleanerDatabase : RoomDatabase() {
       }
     }
 
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE indexed_files ADD COLUMN confidencePercent INTEGER NOT NULL DEFAULT 50")
+        db.execSQL("ALTER TABLE indexed_files ADD COLUMN confidenceLabel TEXT NOT NULL DEFAULT 'Medium'")
+        db.execSQL("ALTER TABLE indexed_files ADD COLUMN detectionSource TEXT NOT NULL DEFAULT 'Rules'")
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS ram_telemetry (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            timestampMillis INTEGER NOT NULL,
+            totalRamBytes INTEGER NOT NULL,
+            availRamBytes INTEGER NOT NULL,
+            usedRamBytes INTEGER NOT NULL,
+            pressurePercent INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+      }
+    }
+
+    val MIGRATION_4_5 = object : Migration(4, 5) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_storage_snapshots_timestampMillis ON storage_snapshots(timestampMillis)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_battery_telemetry_timestampMillis ON battery_telemetry(timestampMillis)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_ram_telemetry_timestampMillis ON ram_telemetry(timestampMillis)")
+      }
+    }
+
     fun getInstance(context: Context): CleanerDatabase {
       return instance ?: synchronized(this) {
         instance ?: Room.databaseBuilder(
@@ -126,7 +156,8 @@ abstract class CleanerDatabase : RoomDatabase() {
           CleanerDatabase::class.java,
           "cleaner_pro_local.db"
         )
-          .addMigrations(MIGRATION_2_3)
+          .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+          .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
           .fallbackToDestructiveMigration(dropAllTables = true)
           .build()
           .also { instance = it }

@@ -27,6 +27,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -61,7 +62,11 @@ class CleanupExecutorAndRoomTest {
 
   @Test
   fun `cleanup deletes safe file, skips protected file, and records history in Room`() = runTest {
-    val safeFile = tempFolder.newFile("stale.tmp").apply { writeBytes(ByteArray(2048)) }
+    val cacheDir = tempFolder.newFolder("cache")
+    val safeFile = File(cacheDir, "stale.tmp").apply {
+      writeBytes(ByteArray(2048))
+      setLastModified(System.currentTimeMillis() - 5L * 3_600_000L)
+    }
     val protectedFile = tempFolder.newFile("family_photo.jpg").apply { writeBytes(ByteArray(4096)) }
 
     val safeItem = IndexedFileItem(
@@ -72,13 +77,13 @@ class CleanupExecutorAndRoomTest {
       parentPath = safeFile.parent ?: "",
       fullPathOrUri = safeFile.absolutePath,
       contentUri = null,
-      modifiedAtMillis = 1000L,
+      modifiedAtMillis = safeFile.lastModified(),
       mimeType = null,
       category = FileCategory.TEMP_CACHE,
       accessSource = AccessSource.DIRECT_FILESYSTEM,
       isDirectory = false,
       riskClassification = RiskClassification.SAFE_CANDIDATE,
-      riskReason = "Temp"
+      riskReason = "Verified temp file"
     )
     val protectedItem = IndexedFileItem(
       uniqueKey = "fs:${protectedFile.absolutePath}",
@@ -88,7 +93,7 @@ class CleanupExecutorAndRoomTest {
       parentPath = protectedFile.parent ?: "",
       fullPathOrUri = protectedFile.absolutePath,
       contentUri = null,
-      modifiedAtMillis = 1000L,
+      modifiedAtMillis = protectedFile.lastModified(),
       mimeType = "image/jpeg",
       category = FileCategory.IMAGES,
       accessSource = AccessSource.DIRECT_FILESYSTEM,
@@ -121,6 +126,8 @@ class CleanupExecutorAndRoomTest {
     assertEquals(1, result.deletedCount)
     assertEquals(1, result.skippedCount)
     assertEquals(0, result.failedCount)
+    assertEquals(2048L, result.reclaimedSelectedBytes)
+    assertEquals(2048L, result.verifiedDeletedBytes)
     assertFalse(safeFile.exists())
     assertTrue(protectedFile.exists())
     val safeOutcome = result.outcomes.first { it.item.uniqueKey == safeItem.uniqueKey }
@@ -135,5 +142,62 @@ class CleanupExecutorAndRoomTest {
     val history = repo.cleanupHistory.first()
     assertEquals(1, history.size)
     assertEquals(2048L, history[0].reclaimedExpectedBytes)
+  }
+
+  @Test
+  fun `pre-deletion revalidation skips active temp file and size-mutated file`() = runTest {
+    val cacheDir = tempFolder.newFolder("cache")
+    val activeFile = File(cacheDir, "active_session.tmp").apply {
+      writeBytes(ByteArray(1024))
+      // Recently modified (now)
+    }
+    val mutatedFile = File(cacheDir, "changed.tmp").apply {
+      writeBytes(ByteArray(2048))
+      setLastModified(System.currentTimeMillis() - 5L * 3_600_000L)
+    }
+
+    val activeItem = IndexedFileItem(
+      uniqueKey = "fs:${activeFile.absolutePath}",
+      name = activeFile.name,
+      extension = "tmp",
+      sizeBytes = activeFile.length(),
+      parentPath = activeFile.parent ?: "",
+      fullPathOrUri = activeFile.absolutePath,
+      contentUri = null,
+      modifiedAtMillis = activeFile.lastModified(),
+      mimeType = null,
+      category = FileCategory.TEMP_CACHE,
+      accessSource = AccessSource.DIRECT_FILESYSTEM,
+      isDirectory = false,
+      riskClassification = RiskClassification.SAFE_CANDIDATE,
+      riskReason = "Stale claim"
+    )
+
+    val mutatedItem = IndexedFileItem(
+      uniqueKey = "fs:${mutatedFile.absolutePath}",
+      name = mutatedFile.name,
+      extension = "tmp",
+      sizeBytes = 512L, // Size mismatch vs 2048L on disk
+      parentPath = mutatedFile.parent ?: "",
+      fullPathOrUri = mutatedFile.absolutePath,
+      contentUri = null,
+      modifiedAtMillis = mutatedFile.lastModified(),
+      mimeType = null,
+      category = FileCategory.TEMP_CACHE,
+      accessSource = AccessSource.DIRECT_FILESYSTEM,
+      isDirectory = false,
+      riskClassification = RiskClassification.SAFE_CANDIDATE,
+      riskReason = "Stale size"
+    )
+
+    val result = executor.executeCleanup(
+      requestedItems = listOf(activeItem, mutatedItem),
+      allowProtectedOverride = false
+    )
+
+    assertEquals(0, result.deletedCount)
+    assertEquals(2, result.skippedCount)
+    assertTrue(activeFile.exists())
+    assertTrue(mutatedFile.exists())
   }
 }

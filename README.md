@@ -1,181 +1,46 @@
 # Cleaner Pro
 
-### Intelligent Device Management. Simplified.
+**Keep your Android phone fast, spacious, and clutter-free — 100% privately on your device.**
 
-Cleaner Pro is an Android device management and storage intelligence application designed to help users understand, organize, and manage their device storage through a unified, modern experience.
-
-Built with Kotlin and Jetpack Compose, Cleaner Pro aims to combine powerful file management, intelligent storage analysis, device insights, and privacy-focused utilities in one application.
+Cleaner Pro helps you find hidden junk files, exact duplicate photos, blurry shots, forgotten downloads, and large space-hogging files in seconds. Everything happens right on your phone with **zero internet connection, zero accounts required, and zero ads or cloud uploads**.
 
 ---
 
-## Overview
+## Why People Love Cleaner Pro
 
-Modern devices accumulate thousands of files, duplicate media, downloads, application data, and unnecessary storage content.
-
-Cleaner Pro aims to make device management more transparent and accessible by providing tools that help users understand what occupies their storage and manage their files safely.
-
-## Key Features
-
-### Storage Intelligence
-- Storage usage analysis
-- Large file detection
-- Duplicate file identification
-- Temporary file classification
-- Empty folder detection
-- Storage usage insights
-- Internal and removable storage analysis
-
-### Advanced File Manager
-- File browsing and organization
-- Copy, move, rename and delete
-- Grid and list layouts
-- File sorting and filtering
-- File previews
-- Archive management
-
-### Device Intelligence
-- RAM usage information
-- CPU information
-- Battery monitoring
-- Device specifications
-- Storage analytics
-- System information
-
-### Media Management
-- Screenshot identification
-- Screen recording detection
-- Large video identification
-- Similar image grouping
-- Media organization
-
-### Privacy & Security
-- Local encrypted private vault
-- Sensitive file protection
-- Permission overview
-- Safe file management
-- Privacy-conscious architecture
-
-### Smart Utilities
-- Backup and restore
-- Storage monitoring
-- Scheduled scans
-- Storage reports
-- Smart file search
-- Cleanup recommendations
-
-*Feature availability depends on implementation status, Android version, device capabilities and granted permissions.*
+- **Honest Storage Numbers**: Shows your phone's real partition capacity, available space, used space, and SD card storage directly from Android—never inflated or fake numbers.
+- **1-Tap Quick Clean**: Safely removes temporary junk, empty folders, and leftover cache files in a single tap, with an instant Undo Recycle Bin if you ever change your mind.
+- **Smart Photo & Duplicate Cleanup**: Finds exact duplicate files as well as burst/similar photos and blurry shots, and helps you keep the sharpest copy automatically.
+- **Full File Manager + Private Vault**: Browse internal storage and SD cards, use side-by-side Dual-Pane mode on tablets/large screens, inspect ZIP/RAR files, or lock private documents inside an encrypted Private Vault.
+- **Battery, Memory & App Storage Monitor**: Check live RAM usage, battery temperature, installed app sizes, and screen-on stats without installing separate utility apps.
+- **Make It Yours**: Switch between Light, Dark, and System themes, set your own local profile greeting (no Gmail needed), adjust gentle touch vibrations and UI chime themes, and set automatic cleanup reminders.
 
 ---
 
-## Design Philosophy
+## What's New in v1.0.6
 
-Cleaner Pro follows five principles:
+- **Refined Precision Look & Bold Typography**: Redesigned cards, dialogs, and sheets with crisp 24dp squircle geometry, Neo-Brutalist tactile borders, and bold **Inter** & **Archivo Black** fonts so every headline and storage metric pops clearly.
+- **Aligned Storage Counters**: Every storage total, percentage, and file size now uses tabular numerals (`tnum`) so rolling numbers and lists stay rock-steady without jitter.
+- **Spring Physics Micro-Interactions**: Cards, filter chips, icon buttons, and the floating navigation bar respond with snappy spring press physics, subtle tactile offsets, and matched haptics/chimes.
+- **Safe Allowlist Cleaning & Full File Protection**: Verified junk detection keeps your personal photos, videos, PDFs, documents, archives, and APKs protected by default while cleaning real temp & cache clutter cleanly.
 
-1. **Simplicity** — Powerful functionality without unnecessary complexity.
-2. **Accuracy** — Real system information instead of fabricated metrics.
-3. **Safety** — User control over important files and destructive operations.
-4. **Performance** — Efficient scanning and resource-conscious execution.
-5. **Privacy** — Local-first functionality and transparent data handling.
-
----
-
-## Technology Stack
-
-| Technology | Purpose |
-|---|---|
-| Kotlin | Primary development language |
-| Jetpack Compose | Modern UI development |
-| Material 3 | Design system |
-| MVVM | Application architecture |
-| Room | Local database |
-| Kotlin Coroutines | Asynchronous operations |
-| WorkManager | Background processing |
-| DataStore | Local preferences |
-| Android Storage APIs | Storage management |
-| MediaStore | Media indexing |
-| Storage Access Framework | User-selected folders |
+Read the full announcement in [What's New in v1.0.6](docs/RELEASE_NOTES_v1.0.6.md).
 
 ---
 
-## Privacy & Security
+## How to Download & Install on Your Phone
 
-Cleaner Pro is designed with user privacy and storage safety in mind.
+1. Open the **[Releases](../../releases)** page of this repository on your Android phone.
+2. Tap the **Cleaner Pro v1.0.6 APK** file (`CleanerPro-v1.0.6-release-signed.apk`) to download it.
+3. Tap the downloaded file, allow installs from your browser or file manager if Android asks, and tap **Install**.
 
-- No automatic deletion of personal files.
-- User confirmation for destructive operations.
-- Respect for Android storage restrictions.
-- Protection of sensitive and unidentified files.
-- Transparent storage analysis.
-- No fabricated cleaning or performance results.
-
-Storage access is limited by Android platform permissions and device capabilities.
+Need help installing or wondering why Android asks for storage access? Check the guides below!
 
 ---
 
-## Compatibility
+## User Guides
 
-Designed with Android phones and tablets in mind.
-
-Compatibility depends on:
-- Android API level.
-- Device manufacturer.
-- Available storage APIs.
-- Hardware capabilities.
-- Granted permissions.
-
----
-
-## Project Status
-
-Cleaner Pro is under active development.
-
-Features, compatibility and performance are subject to ongoing implementation, testing and refinement.
-
-Not every feature listed in this repository should be considered production-ready.
-
----
-
-## Project Structure
-
-The application follows a modular architecture designed for maintainability and future expansion.
-
-- `data/` — Local data and database.
-- `storage/` — Storage access and file operations.
-- `ui/` — Application interface.
-- `domain/` — Business logic and use cases.
-- `navigation/` — Application navigation.
-
----
-
-## Contributing
-
-Contributions, suggestions, bug reports and technical feedback are welcome.
-
-Before submitting a contribution:
-1. Review the existing project structure.
-2. Follow established coding conventions.
-3. Test changes on supported Android versions.
-4. Avoid introducing unnecessary dependencies.
-5. Document significant changes.
-
----
-
-## License
-
-The project's licensing terms will be specified in the repository's LICENSE file.
-
-Do not assume permission to redistribute or commercially use the source code without an applicable license.
-
----
-
-## Brand
-
-**Cleaner Pro**
-
-Intelligent Device Management.
-
-Built with a focus on accuracy, simplicity, privacy and performance.
-
----
-
-*Cleaner Pro — A smarter approach to managing your Android device.*
+- **[Features Guide](docs/FEATURES_GUIDE.md)** — Explore Smart Clean, Photo Cleanup, File Manager, Private Vault, and Device Health.
+- **[Permissions & Privacy Promise](docs/PERMISSIONS_AND_PRIVACY.md)** — Plain-English explanation of every permission and how your files stay 100% private.
+- **[Installation & FAQ](docs/INSTALL_AND_FAQ.md)** — Step-by-step install guide, Play Protect info, and common questions.
+- **[v1.0.6 Release Notes](docs/RELEASE_NOTES_v1.0.6.md)** — Detailed highlights of everything improved in version 1.0.6.

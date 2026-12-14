@@ -142,7 +142,7 @@ class SmartAutomationWorker(
     }
 
     if (settings.remindersEnabled) {
-      NotificationHelper.postStorageCheckupNotification(applicationContext)
+      NotificationHelper.postStorageCheckupNotification(applicationContext, bypassCooldown = false)
     }
 
     return Result.success()

@@ -1,0 +1,141 @@
+{
+  "entities": {
+    "UserCloudProfile": {
+      "title": "UserCloudProfile",
+      "description": "Authenticated user's private Cleaner Pro cloud profile and preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User-facing profile name shown in greetings."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Optional verified Gmail/email address from Google Sign-In."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Optional verified E.164 phone number from Phone OTP sign-in."
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["google", "phone"],
+          "description": "Authentication provider used for the user account."
+        },
+        "deviceLabel": {
+          "type": "string",
+          "description": "Friendly device label (e.g., My Phone)."
+        },
+        "avatarId": {
+          "type": "integer",
+          "description": "Selected avatar palette index (0..5)."
+        },
+        "storageGoalFreeGb": {
+          "type": "integer",
+          "description": "User's free-space target in gigabytes (2..64)."
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["LIGHT", "DARK", "SYSTEM"],
+          "description": "Synced visual theme preference."
+        },
+        "greetingStyle": {
+          "type": "string",
+          "description": "Preferred personalized greeting style."
+        },
+        "largeFileThresholdMb": {
+          "type": "integer",
+          "description": "Threshold in MB for categorizing large files (5..2048)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "authProvider",
+        "deviceLabel",
+        "avatarId",
+        "storageGoalFreeGb",
+        "themeMode",
+        "greetingStyle",
+        "largeFileThresholdMb",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudCleanupLog": {
+      "title": "CloudCleanupLog",
+      "description": "Summary record of a verified cleanup action synced to the user's account.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "deviceLabel": {
+          "type": "string",
+          "description": "Device label where the cleanup occurred."
+        },
+        "categorySummary": {
+          "type": "string",
+          "description": "Short plain-English summary of cleaned categories."
+        },
+        "deletedCount": {
+          "type": "integer",
+          "description": "Number of verified deleted items."
+        },
+        "reclaimedBytes": {
+          "type": "integer",
+          "description": "Total reclaimed storage bytes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "deviceLabel",
+        "categorySummary",
+        "deletedCount",
+        "reclaimedBytes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserCloudProfile"
+      },
+      "description": "Owner-isolated Cleaner Pro cloud profile and PII-protected account metadata."
+    },
+    "/users/{userId}/cleanupLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/CloudCleanupLog"
+      },
+      "description": "Owner-isolated synced cleanup milestone records."
+    }
+  }
+}

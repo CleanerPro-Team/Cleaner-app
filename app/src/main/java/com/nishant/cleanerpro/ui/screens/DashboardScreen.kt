@@ -56,11 +56,16 @@ import androidx.compose.ui.unit.dp
 import com.nishant.cleanerpro.data.local.StorageSnapshotEntity
 import com.nishant.cleanerpro.domain.model.TreemapSegment
 import com.nishant.cleanerpro.engine.FormatUtils
+import com.nishant.cleanerpro.engine.PersonalizationMessageEngine
 import com.nishant.cleanerpro.ui.CleanerUiState
 import com.nishant.cleanerpro.ui.components.AnimatedStorageRing
 import com.nishant.cleanerpro.ui.components.FileThumbnailTile
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
+import com.nishant.cleanerpro.ui.components.LocalSensoryFeedback
+import com.nishant.cleanerpro.ui.components.StaggeredTallyReveal
+import com.nishant.cleanerpro.ui.components.TallyCapsuleGauge
+import com.nishant.cleanerpro.ui.components.TallyRollingBytesText
 import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
 
 @Composable
@@ -72,12 +77,11 @@ fun DashboardScreen(
   onOpenCleanCategory: (String) -> Unit,
   onOpenFiles: () -> Unit,
   onOpenSuiteSection: (String) -> Unit,
-  onOpenAiAssistant: () -> Unit,
   onOpenSettings: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
-  val greetingInfo = remember { currentTimeGreeting() }
+  val sensory = LocalSensoryFeedback.current
   val displayName = state.settings.profileName.ifBlank { state.settings.deviceLabel }
 
   val safeBytes = remember(state.indexedFiles) {
@@ -100,6 +104,26 @@ fun DashboardScreen(
   }
   val apkBytes = remember(state.apkMetadata) {
     state.apkMetadata.sumOf { it.fileItem.sizeBytes }
+  }
+
+  val greetingBundle = remember(
+    state.settings.profileName,
+    state.settings.greetingStyle,
+    state.freeStorageBytes,
+    state.totalStorageBytes,
+    state.settings.storageGoalFreeGb,
+    safeBytes,
+    state.settings.launchCount
+  ) {
+    PersonalizationMessageEngine.buildGreetingBundle(
+      profileName = state.settings.profileName,
+      greetingStyle = state.settings.greetingStyle,
+      freeBytes = state.freeStorageBytes,
+      totalBytes = state.totalStorageBytes,
+      goalFreeGb = state.settings.storageGoalFreeGb,
+      safeJunkBytes = safeBytes,
+      variantSeed = state.settings.launchCount
+    )
   }
 
   val haptics = state.settings.hapticsEnabled
@@ -125,140 +149,162 @@ fun DashboardScreen(
         ) {
           Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
-              text = greetingInfo.greeting,
-              style = MaterialTheme.typography.bodySmall,
-              color = glass.textSecondary
-            )
-            Text(
-              text = displayName,
+              text = greetingBundle.headlineMessage,
               style = MaterialTheme.typography.headlineSmall,
               color = glass.textPrimary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
             )
+            Text(
+              text = if (state.settings.profileName.isNotBlank()) {
+                "${greetingBundle.statusInsight}"
+              } else {
+                "$displayName • ${greetingBundle.statusInsight}"
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = glass.textSecondary,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis
+            )
           }
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+          // Top Bar with personalized time-of-day greeting & local avatar
+          GlassCard(
+            onClick = onOpenSettings,
+            cornerRadius = 18.dp,
+            elevated = true,
+            hapticsEnabled = haptics,
+            reduceMotion = reduceMotion,
+            contentPadding = PaddingValues(5.dp),
+            modifier = Modifier.testTag("home_profile_button")
           ) {
-            GlassCard(
-              onClick = onOpenAiAssistant,
-              cornerRadius = 50.dp,
-              hapticsEnabled = haptics,
-              reduceMotion = reduceMotion,
-              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-              modifier = Modifier.testTag("home_ai_button")
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.AutoAwesome,
-                  contentDescription = "Ask AI Assistant",
-                  tint = glass.accentBlue,
-                  modifier = Modifier.size(18.dp)
-                )
-                Text(
-                  text = "Ask AI",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = glass.accentBlue
-                )
-              }
-            }
-
-            GlassCard(
-              onClick = onOpenSettings,
-              cornerRadius = 50.dp,
-              hapticsEnabled = haptics,
-              reduceMotion = reduceMotion,
-              contentPadding = PaddingValues(4.dp),
-              modifier = Modifier.testTag("home_profile_button")
-            ) {
-              LocalAccountAvatar(
-                name = state.settings.profileName,
-                avatarId = state.settings.avatarId,
-                size = 34.dp
-              )
-            }
+            LocalAccountAvatar(
+              name = state.settings.profileName,
+              avatarId = state.settings.avatarId,
+              size = 34.dp
+            )
           }
         }
       }
 
       // Hero Storage Card
       item {
-        GlassCard(
-          elevated = true,
-          cornerRadius = 32.dp,
-          hapticsEnabled = haptics,
-          reduceMotion = reduceMotion,
-          modifier = Modifier.fillMaxWidth()
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Box(
-              modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(glass.surfaceSoft)
-                .padding(horizontal = 12.dp, vertical = 5.dp)
-            ) {
-              Text(
-                text = state.settings.deviceLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = glass.textSecondary
-              )
-            }
-            Text(
-              text = if (state.permissions.isAllFilesAccessGranted) "Deep Access On" else "Standard Access",
-              style = MaterialTheme.typography.labelMedium,
-              color = if (state.permissions.isAllFilesAccessGranted) glass.accentMint else glass.accentBlue,
-              fontWeight = FontWeight.SemiBold
-            )
+        StaggeredTallyReveal(index = 0, reduceMotion = reduceMotion) {
+          val usedFraction = if (state.totalStorageBytes > 0L) {
+            (state.usedStorageBytes.toFloat() / state.totalStorageBytes.toFloat()).coerceIn(0f, 1f)
+          } else {
+            0f
           }
-
-          Spacer(modifier = Modifier.height(10.dp))
-
-          if (isExpandedWidth) {
+          val usedPct = (usedFraction * 100f).toInt()
+          GlassCard(
+            elevated = true,
+            cornerRadius = 24.dp,
+            hapticsEnabled = haptics,
+            reduceMotion = reduceMotion,
+            modifier = Modifier.fillMaxWidth()
+          ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(28.dp)
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
             ) {
-              AnimatedStorageRing(
-                totalBytes = state.totalStorageBytes,
-                usedBytes = state.usedStorageBytes,
-                freeBytes = state.freeStorageBytes,
-                reduceMotion = reduceMotion
-              )
-              Column(modifier = Modifier.weight(1f)) {
-                StorageNumbersSummary(state)
-                Spacer(modifier = Modifier.height(16.dp))
-                SmartScanHeroCta(
-                  state = state,
-                  safeBytes = safeBytes,
-                  haptics = haptics,
-                  reduceMotion = reduceMotion,
-                  onStartDeepScan = onStartDeepScan,
-                  onQuickCleanSafe = onQuickCleanSafe
+              Box(
+                modifier = Modifier
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(glass.surfaceSoft)
+                  .padding(horizontal = 12.dp, vertical = 5.dp)
+              ) {
+                Text(
+                  text = state.settings.deviceLabel,
+                  style = MaterialTheme.typography.labelMedium,
+                  color = glass.textPrimary
                 )
               }
-            }
-          } else {
-            Column(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-              AnimatedStorageRing(
-                totalBytes = state.totalStorageBytes,
-                usedBytes = state.usedStorageBytes,
-                freeBytes = state.freeStorageBytes,
-                reduceMotion = reduceMotion
+              Text(
+                text = if (state.permissions.isAllFilesAccessGranted) "DEEP ACCESS ON" else "STANDARD ACCESS",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (state.permissions.isAllFilesAccessGranted) glass.accentMint else glass.accentBlue,
+                fontWeight = FontWeight.Bold
               )
-              Spacer(modifier = Modifier.height(12.dp))
-              StorageNumbersSummary(state)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (isExpandedWidth) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(28.dp)
+              ) {
+                AnimatedStorageRing(
+                  totalBytes = state.totalStorageBytes,
+                  usedBytes = state.usedStorageBytes,
+                  freeBytes = state.freeStorageBytes,
+                  reduceMotion = reduceMotion
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                  StorageNumbersSummary(state, reduceMotion = reduceMotion)
+                  Spacer(modifier = Modifier.height(12.dp))
+                  TallyCapsuleGauge(
+                    fraction = usedFraction,
+                    fillColor = if (usedPct >= 80) glass.accentCoral else glass.accentBlue,
+                    secondaryColor = if (usedPct >= 80) glass.warningAmber else glass.accentMint,
+                    height = 12.dp,
+                    reduceMotion = reduceMotion
+                  )
+                  Spacer(modifier = Modifier.height(16.dp))
+                  SmartScanHeroCta(
+                    state = state,
+                    safeBytes = safeBytes,
+                    haptics = haptics,
+                    reduceMotion = reduceMotion,
+                    onStartDeepScan = {
+                      sensory?.scanStart()
+                      onStartDeepScan()
+                    },
+                    onQuickCleanSafe = onQuickCleanSafe
+                  )
+                }
+              }
+            } else {
+              Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+              ) {
+                AnimatedStorageRing(
+                  totalBytes = state.totalStorageBytes,
+                  usedBytes = state.usedStorageBytes,
+                  freeBytes = state.freeStorageBytes,
+                  reduceMotion = reduceMotion
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                StorageNumbersSummary(state, reduceMotion = reduceMotion)
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text(
+                    text = "Storage Capacity Used",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = glass.textSecondary
+                  )
+                  Text(
+                    text = "$usedPct%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (usedPct >= 80) glass.accentCoral else glass.accentBlue,
+                    fontWeight = FontWeight.Bold
+                  )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                TallyCapsuleGauge(
+                  fraction = usedFraction,
+                  fillColor = if (usedPct >= 80) glass.accentCoral else glass.accentBlue,
+                  secondaryColor = if (usedPct >= 80) glass.warningAmber else glass.accentMint,
+                  height = 12.dp,
+                  reduceMotion = reduceMotion
+                )
+              }
             }
           }
         }
@@ -266,14 +312,19 @@ fun DashboardScreen(
 
       if (!isExpandedWidth) {
         item {
-          SmartScanHeroCta(
-            state = state,
-            safeBytes = safeBytes,
-            haptics = haptics,
-            reduceMotion = reduceMotion,
-            onStartDeepScan = onStartDeepScan,
-            onQuickCleanSafe = onQuickCleanSafe
-          )
+          StaggeredTallyReveal(index = 1, reduceMotion = reduceMotion) {
+            SmartScanHeroCta(
+              state = state,
+              safeBytes = safeBytes,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onStartDeepScan = {
+                sensory?.scanStart()
+                onStartDeepScan()
+              },
+              onQuickCleanSafe = onQuickCleanSafe
+            )
+          }
         }
       }
 
@@ -281,39 +332,41 @@ fun DashboardScreen(
       if (state.topPriorityPicks.isNotEmpty()) {
         val picks = state.topPriorityPicks
         item {
-          GlassCard(
-            onClick = { onOpenCleanCategory("TOP_PICKS") },
-            hapticsEnabled = haptics,
-            reduceMotion = reduceMotion,
-            modifier = Modifier.fillMaxWidth()
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp)
+          StaggeredTallyReveal(index = 2, reduceMotion = reduceMotion) {
+            GlassCard(
+              onClick = { onOpenCleanCategory("TOP_PICKS") },
+              hapticsEnabled = haptics,
+              reduceMotion = reduceMotion,
+              modifier = Modifier.fillMaxWidth()
             ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = "A small win for today",
-                  style = MaterialTheme.typography.titleMedium,
-                  color = glass.textPrimary
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                  text = "${picks.size} items recommended for cleanup (${FormatUtils.formatBytes(topPicksBytes)}).",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = glass.textSecondary
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                  text = "Review top picks →",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = glass.accentBlue
-                )
-              }
-              Row(horizontalArrangement = Arrangement.spacedBy((-12).dp)) {
-                picks.take(3).forEach { item ->
-                  FileThumbnailTile(item = item, size = 44.dp)
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "A small win for today",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = glass.accentCoral
+                  )
+                  Spacer(modifier = Modifier.height(2.dp))
+                  Text(
+                    text = "${picks.size} verified temporary files ready (${FormatUtils.formatBytes(topPicksBytes)}).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.textSecondary
+                  )
+                  Spacer(modifier = Modifier.height(8.dp))
+                  Text(
+                    text = "Review safe picks →",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = glass.accentBlue
+                  )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy((-12).dp)) {
+                  picks.take(3).forEach { item ->
+                    FileThumbnailTile(item = item, size = 44.dp)
+                  }
                 }
               }
             }
@@ -321,10 +374,10 @@ fun DashboardScreen(
         }
       }
 
-      // AI Storage Advisor Banner
+      // Local Offline Intelligence Guarantee Banner
       item {
         GlassCard(
-          onClick = onOpenAiAssistant,
+          onClick = { onOpenSuiteSection("DEVICE") },
           hapticsEnabled = haptics,
           reduceMotion = reduceMotion,
           modifier = Modifier.fillMaxWidth()
@@ -338,19 +391,19 @@ fun DashboardScreen(
               modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(glass.accentBlue.copy(alpha = 0.14f)),
+                .background(glass.accentMint.copy(alpha = 0.14f)),
               contentAlignment = Alignment.Center
             ) {
-              Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = glass.accentBlue)
+              Icon(Icons.Outlined.Memory, contentDescription = null, tint = glass.accentMint)
             }
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = "AI Storage Assistant",
+                text = "100% Local Storage & RAM Engine",
                 style = MaterialTheme.typography.titleMedium,
                 color = glass.textPrimary
               )
               Text(
-                text = "Ask what is safe to delete or how to free space fast",
+                text = "Magic-byte verification, live memory analytics & zero cloud uploads",
                 style = MaterialTheme.typography.bodySmall,
                 color = glass.textSecondary
               )
@@ -369,104 +422,112 @@ fun DashboardScreen(
       }
 
       item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          QuickCleanTile(
-            title = "Top Picks",
-            value = if (state.latestSession == null) "Tap Scan" else FormatUtils.formatBytes(topPicksBytes),
-            subtitle = "${state.topPriorityPicks.size} files",
-            icon = Icons.Rounded.AutoAwesome,
-            tint = glass.accentMint,
-            haptics = haptics,
-            reduceMotion = reduceMotion,
-            onClick = { onOpenCleanCategory("TOP_PICKS") },
-            modifier = Modifier.weight(1f).testTag("tile_top_picks")
-          )
-          QuickCleanTile(
-            title = "Duplicates",
-            value = if (state.latestSession == null) "Tap Scan" else FormatUtils.formatBytes(dupesBytes),
-            subtitle = "${state.duplicateGroups.size} groups",
-            icon = Icons.Outlined.ContentCopy,
-            tint = glass.accentLavender,
-            haptics = haptics,
-            reduceMotion = reduceMotion,
-            onClick = { onOpenCleanCategory("DUPLICATES") },
-            modifier = Modifier.weight(1f).testTag("tile_duplicates")
-          )
+        StaggeredTallyReveal(index = 3, reduceMotion = reduceMotion) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            QuickCleanTile(
+              title = "Top Picks",
+              value = if (state.latestSession == null) "Tap Scan" else FormatUtils.formatBytes(topPicksBytes),
+              subtitle = "${state.topPriorityPicks.size} files",
+              icon = Icons.Rounded.AutoAwesome,
+              tint = glass.accentMint,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = { onOpenCleanCategory("TOP_PICKS") },
+              modifier = Modifier.weight(1f).testTag("tile_top_picks")
+            )
+            QuickCleanTile(
+              title = "Duplicates",
+              value = if (state.latestSession == null) "Tap Scan" else FormatUtils.formatBytes(dupesBytes),
+              subtitle = "${state.duplicateGroups.size} groups",
+              icon = Icons.Outlined.ContentCopy,
+              tint = glass.accentLavender,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = { onOpenCleanCategory("DUPLICATES") },
+              modifier = Modifier.weight(1f).testTag("tile_duplicates")
+            )
+          }
         }
       }
 
       item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          QuickCleanTile(
-            title = "Screenshots",
-            value = if (state.latestSession == null) "Tap Scan" else FormatUtils.formatBytes(screenshotsBytes),
-            subtitle = "${state.oldScreenshots.size} old",
-            icon = Icons.Outlined.Screenshot,
-            tint = glass.accentSky,
-            haptics = haptics,
-            reduceMotion = reduceMotion,
-            onClick = { onOpenCleanCategory("SCREENSHOTS") },
-            modifier = Modifier.weight(1f).testTag("tile_screenshots")
-          )
-          QuickCleanTile(
-            title = "Large Files",
-            value = if (state.latestSession == null) "Tap Scan" else FormatUtils.formatBytes(largeFilesBytes),
-            subtitle = "${state.largeFiles.size} large",
-            icon = Icons.Outlined.VideoFile,
-            tint = glass.accentPeach,
-            haptics = haptics,
-            reduceMotion = reduceMotion,
-            onClick = { onOpenCleanCategory("LARGE_FILES") },
-            modifier = Modifier.weight(1f).testTag("tile_large")
-          )
+        StaggeredTallyReveal(index = 4, reduceMotion = reduceMotion) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            QuickCleanTile(
+              title = "Screenshots",
+              value = if (state.latestSession == null) "Tap Scan" else FormatUtils.formatBytes(screenshotsBytes),
+              subtitle = "${state.oldScreenshots.size} old",
+              icon = Icons.Outlined.Screenshot,
+              tint = glass.accentSky,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = { onOpenCleanCategory("SCREENSHOTS") },
+              modifier = Modifier.weight(1f).testTag("tile_screenshots")
+            )
+            QuickCleanTile(
+              title = "Large Files",
+              value = if (state.latestSession == null) "Tap Scan" else FormatUtils.formatBytes(largeFilesBytes),
+              subtitle = "${state.largeFiles.size} large",
+              icon = Icons.Outlined.VideoFile,
+              tint = glass.accentPeach,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = { onOpenCleanCategory("LARGE_FILES") },
+              modifier = Modifier.weight(1f).testTag("tile_large")
+            )
+          }
         }
       }
 
       item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          QuickCleanTile(
-            title = "Blank & Broken",
-            value = if (state.latestSession == null) "Tap Scan" else "${state.blankOrCorrupted.size} items",
-            subtitle = if (blankBytes > 0L) FormatUtils.formatBytes(blankBytes) else "0-byte & temp",
-            icon = Icons.Outlined.BrokenImage,
-            tint = glass.accentRose,
-            haptics = haptics,
-            reduceMotion = reduceMotion,
-            onClick = { onOpenCleanCategory("BLANK") },
-            modifier = Modifier.weight(1f).testTag("tile_blank")
-          )
-          QuickCleanTile(
-            title = "APK Files",
-            value = if (state.latestSession == null) "Tap Scan" else "${state.apkMetadata.size} found",
-            subtitle = FormatUtils.formatBytes(apkBytes),
-            icon = Icons.Outlined.Android,
-            tint = glass.warningAmber,
-            haptics = haptics,
-            reduceMotion = reduceMotion,
-            onClick = { onOpenCleanCategory("APKS") },
-            modifier = Modifier.weight(1f).testTag("tile_apks")
-          )
+        StaggeredTallyReveal(index = 5, reduceMotion = reduceMotion) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            QuickCleanTile(
+              title = "Blank & Broken",
+              value = if (state.latestSession == null) "Tap Scan" else "${state.blankOrCorrupted.size} items",
+              subtitle = if (blankBytes > 0L) FormatUtils.formatBytes(blankBytes) else "0-byte & temp",
+              icon = Icons.Outlined.BrokenImage,
+              tint = glass.accentRose,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = { onOpenCleanCategory("BLANK") },
+              modifier = Modifier.weight(1f).testTag("tile_blank")
+            )
+            QuickCleanTile(
+              title = "APK Files",
+              value = if (state.latestSession == null) "Tap Scan" else "${state.apkMetadata.size} found",
+              subtitle = FormatUtils.formatBytes(apkBytes),
+              icon = Icons.Outlined.Android,
+              tint = glass.warningAmber,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onClick = { onOpenCleanCategory("APKS") },
+              modifier = Modifier.weight(1f).testTag("tile_apks")
+            )
+          }
         }
       }
 
       // Interactive Storage Treemap Card
       if (state.treemapSegments.isNotEmpty()) {
         item {
-          StorageTreemapCard(
-            segments = state.treemapSegments,
-            haptics = haptics,
-            reduceMotion = reduceMotion,
-            onSelectSegment = { seg -> onOpenCleanCategory(seg.categoryFilterKey) }
-          )
+          StaggeredTallyReveal(index = 6, reduceMotion = reduceMotion) {
+            StorageTreemapCard(
+              segments = state.treemapSegments,
+              haptics = haptics,
+              reduceMotion = reduceMotion,
+              onSelectSegment = { seg -> onOpenCleanCategory(seg.categoryFilterKey) }
+            )
+          }
         }
       }
 
@@ -596,31 +657,54 @@ fun DashboardScreen(
             ) {
               Icon(Icons.Outlined.SdStorage, contentDescription = null, tint = glass.accentBlue)
               Text(
-                text = "Storage Details",
+                text = "Storage Details (StatFs & StorageManager)",
                 style = MaterialTheme.typography.titleMedium,
                 color = glass.textPrimary
               )
             }
             Spacer(modifier = Modifier.height(10.dp))
-            state.volumes.forEach { vol ->
+            state.volumes.forEachIndexed { idx, vol ->
+              if (idx > 0) Spacer(modifier = Modifier.height(10.dp))
               Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
               ) {
                 Text(
-                  text = if (vol.isRemovable) "${vol.label} (SD)" else vol.label,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = glass.textPrimary
+                  text = if (vol.isRemovable) "${vol.label} (SD Card)" else vol.label,
+                  style = MaterialTheme.typography.titleSmall,
+                  color = glass.textPrimary,
+                  fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                  text = "${FormatUtils.formatStorageBytes(vol.freeBytes)} free / ${FormatUtils.formatStorageBytes(vol.totalBytes)}",
+                  text = vol.hardwareNominalBytes?.let {
+                    "${FormatUtils.formatStorageBytes(it)} hardware tier"
+                  } ?: vol.mountState,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = glass.accentBlue
+                )
+              }
+              Spacer(modifier = Modifier.height(4.dp))
+              Text(
+                text = "Filesystem Total: ${FormatUtils.formatDualStorage(vol.totalBytes)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = glass.textSecondary
+              )
+              Text(
+                text = "Available: ${FormatUtils.formatDualStorage(vol.freeBytes)} • Used: ${FormatUtils.formatBinaryBytes(vol.usedBytes)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = glass.accentMint
+              )
+              if (vol.reservedBytes > 0L) {
+                Text(
+                  text = "OS Reserved / Root-Only: ${FormatUtils.formatBinaryBytes(vol.reservedBytes)}",
                   style = MaterialTheme.typography.bodySmall,
-                  color = glass.textSecondary
+                  color = glass.textTertiary
                 )
               }
             }
             if (state.latestSession != null) {
-              Spacer(modifier = Modifier.height(6.dp))
+              Spacer(modifier = Modifier.height(8.dp))
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Outlined.FolderOpen, contentDescription = null, tint = glass.textTertiary, modifier = Modifier.size(14.dp))
                 Text(
@@ -647,6 +731,7 @@ private fun StorageTreemapCard(
   onSelectSegment: (TreemapSegment) -> Unit
 ) {
   val glass = LocalGlassTokens.current
+  val sensory = LocalSensoryFeedback.current
   val palette = listOf(
     glass.accentBlue,
     glass.accentMint,
@@ -680,8 +765,8 @@ private fun StorageTreemapCard(
       modifier = Modifier
         .fillMaxWidth()
         .height(34.dp)
-        .clip(RoundedCornerShape(12.dp)),
-      horizontalArrangement = Arrangement.spacedBy(2.dp)
+        .clip(RoundedCornerShape(14.dp)),
+      horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
       segments.take(6).forEachIndexed { idx, seg ->
         val color = palette[idx % palette.size]
@@ -690,7 +775,10 @@ private fun StorageTreemapCard(
             .weight(seg.fraction.coerceAtLeast(0.05f))
             .fillMaxHeight()
             .background(color)
-            .clickable { onSelectSegment(seg) }
+            .clickable {
+              sensory?.chip()
+              onSelectSegment(seg)
+            }
         )
       }
     }
@@ -702,7 +790,10 @@ private fun StorageTreemapCard(
         modifier = Modifier
           .fillMaxWidth()
           .clip(RoundedCornerShape(10.dp))
-          .clickable { onSelectSegment(seg) }
+          .clickable {
+            sensory?.chip()
+            onSelectSegment(seg)
+          }
           .padding(vertical = 4.dp, horizontal = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -798,37 +889,80 @@ private fun StorageGrowthTimelineCard(
 }
 
 @Composable
-private fun StorageNumbersSummary(state: CleanerUiState) {
+private fun StorageNumbersSummary(
+  state: CleanerUiState,
+  reduceMotion: Boolean = false
+) {
   val glass = LocalGlassTokens.current
-  Row(
+  val primary = state.primaryVolume
+  Column(
     modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.SpaceEvenly
+    horizontalAlignment = Alignment.CenterHorizontally
   ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      Text("Used", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
-      Text(
-        text = FormatUtils.formatStorageBytes(state.usedStorageBytes),
-        style = MaterialTheme.typography.titleMedium,
-        color = glass.textPrimary,
-        fontWeight = FontWeight.Bold
-      )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Used", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+        TallyRollingBytesText(
+          bytes = state.usedStorageBytes,
+          formatter = FormatUtils::formatBinaryBytes,
+          style = MaterialTheme.typography.titleMedium,
+          color = glass.textPrimary,
+          reduceMotion = reduceMotion
+        )
+        TallyRollingBytesText(
+          bytes = state.usedStorageBytes,
+          formatter = FormatUtils::formatStorageBytes,
+          style = MaterialTheme.typography.labelSmall,
+          color = glass.textTertiary,
+          fontWeight = FontWeight.Medium,
+          reduceMotion = reduceMotion
+        )
+      }
+      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Available", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+        TallyRollingBytesText(
+          bytes = state.freeStorageBytes,
+          formatter = FormatUtils::formatBinaryBytes,
+          style = MaterialTheme.typography.titleMedium,
+          color = glass.accentMint,
+          reduceMotion = reduceMotion
+        )
+        TallyRollingBytesText(
+          bytes = state.freeStorageBytes,
+          formatter = FormatUtils::formatStorageBytes,
+          style = MaterialTheme.typography.labelSmall,
+          color = glass.textTertiary,
+          fontWeight = FontWeight.Medium,
+          reduceMotion = reduceMotion
+        )
+      }
+      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Partition", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+        TallyRollingBytesText(
+          bytes = state.totalStorageBytes,
+          formatter = FormatUtils::formatBinaryBytes,
+          style = MaterialTheme.typography.titleMedium,
+          color = glass.textPrimary,
+          reduceMotion = reduceMotion
+        )
+        Text(
+          text = primary?.hardwareNominalBytes?.let {
+            "${FormatUtils.formatStorageBytes(it)} variant"
+          } ?: FormatUtils.formatStorageBytes(state.totalStorageBytes),
+          style = MaterialTheme.typography.labelSmall,
+          color = glass.textTertiary
+        )
+      }
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      Text("Free", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+    if (state.reservedStorageBytes > 0L) {
+      Spacer(modifier = Modifier.height(6.dp))
       Text(
-        text = FormatUtils.formatStorageBytes(state.freeStorageBytes),
-        style = MaterialTheme.typography.titleMedium,
-        color = glass.accentMint,
-        fontWeight = FontWeight.Bold
-      )
-    }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      Text("Total", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
-      Text(
-        text = FormatUtils.formatStorageBytes(state.totalStorageBytes),
-        style = MaterialTheme.typography.titleMedium,
-        color = glass.textPrimary,
-        fontWeight = FontWeight.Bold
+        text = "OS Reserved / Root-Only: ${FormatUtils.formatBinaryBytes(state.reservedStorageBytes)}",
+        style = MaterialTheme.typography.labelSmall,
+        color = glass.textTertiary
       )
     }
   }
@@ -859,7 +993,7 @@ private fun SmartScanHeroCta(
         hapticsEnabled = haptics,
         reduceMotion = reduceMotion,
         onClick = onStartDeepScan,
-        modifier = Modifier.weight(1f).height(54.dp).testTag("deep_scan_button")
+        modifier = Modifier.weight(1f).testTag("deep_scan_button")
       )
       GlassActionButton(
         text = if (state.isDeleting) {
@@ -875,7 +1009,7 @@ private fun SmartScanHeroCta(
         hapticsEnabled = haptics,
         reduceMotion = reduceMotion,
         onClick = onQuickCleanSafe,
-        modifier = Modifier.weight(1f).height(54.dp).testTag("home_quick_clean_button")
+        modifier = Modifier.weight(1f).testTag("home_quick_clean_button")
       )
     }
     Spacer(modifier = Modifier.height(6.dp))

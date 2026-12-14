@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,13 +59,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -78,7 +83,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -91,6 +101,7 @@ import com.nishant.cleanerpro.domain.model.RiskClassification
 import com.nishant.cleanerpro.domain.model.ScanProgress
 import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
+import kotlinx.coroutines.delay
 import java.io.File
 
 @Composable
@@ -154,87 +165,127 @@ fun GlassCard(
   hapticsEnabled: Boolean = true,
   reduceMotion: Boolean = false,
   onClick: (() -> Unit)? = null,
-  contentPadding: PaddingValues = PaddingValues(18.dp),
+  contentPadding: PaddingValues = PaddingValues(20.dp),
   content: @Composable ColumnScope.() -> Unit
 ) {
   val glass = LocalGlassTokens.current
   val haptics = LocalHapticFeedback.current
+  val sensory = LocalSensoryFeedback.current
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
 
   val scale by animateFloatAsState(
-    targetValue = if (isPressed && onClick != null && !reduceMotion) 0.985f else 1f,
-    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+    targetValue = if (isPressed && onClick != null && !reduceMotion) 0.97f else 1f,
+    animationSpec = spring(dampingRatio = 0.76f, stiffness = 400f),
     label = "glass_card_scale"
+  )
+
+  val pressOffsetY by animateFloatAsState(
+    targetValue = if (isPressed && onClick != null && !reduceMotion) 2f else 0f,
+    animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+    label = "glass_card_offset"
   )
 
   val surfaceColor by animateColorAsState(
     targetValue = when {
-      selected -> glass.accentBlue.copy(alpha = if (glass.isDark) 0.24f else 0.12f)
-      elevated -> glass.surfaceWhite.copy(alpha = if (glass.isDark) 0.86f else 0.84f)
+      selected -> glass.accentBlue.copy(alpha = if (glass.isDark) 0.22f else 0.10f)
+      elevated -> glass.surfaceWhite
       else -> glass.glassCard
     },
-    animationSpec = tween(180),
+    animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
     label = "glass_card_bg"
   )
 
   val borderColor by animateColorAsState(
-    targetValue = if (selected) glass.accentBlue.copy(alpha = 0.52f) else glass.hairline,
-    animationSpec = tween(180),
+    targetValue = when {
+      selected -> glass.accentBlue
+      elevated -> glass.hairlineStrong
+      else -> glass.hairline
+    },
+    animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
     label = "glass_card_border"
   )
 
+  val borderWidth = when {
+    selected -> 2.dp
+    elevated -> glass.borderWidth
+    else -> 1.25.dp
+  }
+
   val shape = RoundedCornerShape(cornerRadius)
 
-  Surface(
+  Box(
     modifier = modifier
       .graphicsLayer {
         scaleX = scale
         scaleY = scale
+        translationY = pressOffsetY.dp.toPx()
       }
-      .shadow(
-        elevation = if (elevated) 10.dp else 5.dp,
-        shape = shape,
-        ambientColor = Color(0x12111114),
-        spotColor = Color(0x14111114)
-      )
-      .clip(shape)
       .then(
-        if (onClick != null) {
-          Modifier.clickable(
-            interactionSource = interactionSource,
-            indication = androidx.compose.material3.ripple(),
-            onClick = {
-              if (hapticsEnabled) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              }
-              onClick()
-            }
-          )
+        if (elevated) {
+          Modifier.drawBehind {
+            val lipOffset = 3.dp.toPx()
+            val radiusPx = cornerRadius.toPx()
+            drawRoundRect(
+              color = glass.brutalLip,
+              topLeft = Offset(0f, lipOffset),
+              size = Size(size.width, size.height),
+              cornerRadius = CornerRadius(radiusPx, radiusPx)
+            )
+          }
         } else {
           Modifier
         }
-      ),
-    shape = shape,
-    color = surfaceColor,
-    border = BorderStroke(1.dp, borderColor)
+      )
   ) {
-    Column(
+    Surface(
       modifier = Modifier
-        .drawBehind {
-          // DESIGN.md 4.3 Specular top edge highlight
-          drawLine(
-            brush = Brush.horizontalGradient(
-              colors = listOf(Color.Transparent, glass.specularTop, Color.Transparent)
-            ),
-            start = Offset(24.dp.toPx(), 1.dp.toPx()),
-            end = Offset((size.width - 24.dp.toPx()).coerceAtLeast(24.dp.toPx()), 1.dp.toPx()),
-            strokeWidth = 1.dp.toPx()
-          )
-        }
-        .padding(contentPadding),
-      content = content
-    )
+        .fillMaxWidth()
+        .shadow(
+          elevation = if (elevated) 10.dp else 3.dp,
+          shape = shape,
+          ambientColor = Color(0x14000000),
+          spotColor = Color(0x18000000)
+        )
+        .clip(shape)
+        .then(
+          if (onClick != null) {
+            Modifier.clickable(
+              interactionSource = interactionSource,
+              indication = androidx.compose.material3.ripple(),
+              onClick = {
+                if (sensory != null) {
+                  sensory.tap(accent = elevated)
+                } else if (hapticsEnabled) {
+                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                onClick()
+              }
+            )
+          } else {
+            Modifier
+          }
+        ),
+      shape = shape,
+      color = surfaceColor,
+      border = BorderStroke(borderWidth, borderColor)
+    ) {
+      Column(
+        modifier = Modifier
+          .drawBehind {
+            drawLine(
+              brush = Brush.horizontalGradient(
+                colors = listOf(Color.Transparent, glass.specularTop, Color.Transparent)
+              ),
+              start = Offset(24.dp.toPx(), 1.dp.toPx()),
+              end = Offset((size.width - 24.dp.toPx()).coerceAtLeast(24.dp.toPx()), 1.dp.toPx()),
+              strokeWidth = 1.dp.toPx()
+            )
+          }
+          .padding(contentPadding),
+        content = content
+      )
+    }
   }
 }
 
@@ -247,33 +298,51 @@ fun GlassActionButton(
   enabled: Boolean = true,
   isPrimary: Boolean = true,
   isDestructive: Boolean = false,
+  compact: Boolean = false,
   hapticsEnabled: Boolean = true,
   reduceMotion: Boolean = false
 ) {
   val glass = LocalGlassTokens.current
   val haptics = LocalHapticFeedback.current
+  val sensory = LocalSensoryFeedback.current
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
   val scale by animateFloatAsState(
-    targetValue = if (isPressed && enabled && !reduceMotion) 0.97f else 1f,
-    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+    targetValue = if (isPressed && enabled && !reduceMotion) 0.95f else 1f,
+    animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
     label = "btn_scale"
+  )
+  val pressShift by animateFloatAsState(
+    targetValue = if (isPressed && enabled && !reduceMotion) 1.5f else 0f,
+    animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
+    label = "btn_shift"
   )
 
   val containerColor = when {
     isDestructive -> glass.dangerRed
     isPrimary -> glass.ctaFill
-    else -> glass.surfaceWhite.copy(alpha = if (glass.isDark) 0.85f else 0.90f)
+    else -> glass.surfaceWhite
   }
   val contentColor = when {
     isDestructive -> Color.White
     isPrimary -> glass.ctaText
     else -> glass.textPrimary
   }
+  val borderStroke = when {
+    isDestructive -> BorderStroke(1.5.dp, Color(0x33FFFFFF))
+    isPrimary -> BorderStroke(1.5.dp, if (glass.isDark) Color(0x33FFFFFF) else Color(0xFF0C0C0F))
+    else -> BorderStroke(glass.borderWidth, glass.hairlineStrong)
+  }
+
+  val targetHeight = if (compact) 48.dp else 52.dp
+  val cornerRadius = glass.controlRadius
+  val horizontalPad = if (compact) 14.dp else 18.dp
 
   Button(
     onClick = {
-      if (hapticsEnabled) {
+      if (sensory != null) {
+        if (isDestructive) sensory.warning() else sensory.tap(accent = isPrimary)
+      } else if (hapticsEnabled) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
       }
       onClick()
@@ -282,34 +351,178 @@ fun GlassActionButton(
     interactionSource = interactionSource,
     modifier = modifier
       .minimumInteractiveComponentSize()
-      .height(52.dp)
+      .height(targetHeight)
       .graphicsLayer {
         scaleX = scale
         scaleY = scale
+        translationY = pressShift.dp.toPx()
       },
-    shape = RoundedCornerShape(18.dp),
+    shape = RoundedCornerShape(cornerRadius),
     colors = ButtonDefaults.buttonColors(
       containerColor = containerColor,
       contentColor = contentColor,
       disabledContainerColor = containerColor.copy(alpha = 0.38f),
       disabledContentColor = contentColor.copy(alpha = 0.65f)
     ),
-    border = if (!isPrimary && !isDestructive) BorderStroke(1.dp, glass.hairline) else null,
-    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
+    border = borderStroke,
+    contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 0.dp)
   ) {
     if (icon != null) {
       Icon(
         imageVector = icon,
         contentDescription = null,
-        modifier = Modifier.size(18.dp)
+        modifier = Modifier.size(if (compact) 16.dp else 18.dp)
       )
-      Spacer(modifier = Modifier.width(8.dp))
+      Spacer(modifier = Modifier.width(if (compact) 6.dp else 8.dp))
     }
     Text(
       text = text,
       style = MaterialTheme.typography.labelLarge,
       maxLines = 1,
+      softWrap = false,
       overflow = TextOverflow.Ellipsis
+    )
+  }
+}
+
+@Composable
+fun TallyFilterChip(
+  selected: Boolean,
+  label: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  leadingIcon: ImageVector? = null,
+  accentColor: Color = LocalGlassTokens.current.accentBlue,
+  reduceMotion: Boolean = false
+) {
+  val glass = LocalGlassTokens.current
+  val sensory = LocalSensoryFeedback.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val isPressed by interactionSource.collectIsPressedAsState()
+
+  val scale by animateFloatAsState(
+    targetValue = if (isPressed && !reduceMotion) 0.94f else 1f,
+    animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
+    label = "chip_scale"
+  )
+  val bg by animateColorAsState(
+    targetValue = if (selected) {
+      accentColor.copy(alpha = if (glass.isDark) 0.24f else 0.13f)
+    } else {
+      glass.surfaceWhite
+    },
+    animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
+    label = "chip_bg"
+  )
+  val borderColor by animateColorAsState(
+    targetValue = if (selected) accentColor else glass.hairlineStrong,
+    animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
+    label = "chip_border"
+  )
+  val fgColor by animateColorAsState(
+    targetValue = if (selected) accentColor else glass.textPrimary,
+    animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
+    label = "chip_fg"
+  )
+
+  val shape = RoundedCornerShape(glass.controlRadius)
+
+  Surface(
+    modifier = modifier
+      .minimumInteractiveComponentSize()
+      .defaultMinSize(minHeight = 40.dp)
+      .graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+      }
+      .clip(shape)
+      .clickable(
+        interactionSource = interactionSource,
+        indication = androidx.compose.material3.ripple(),
+        role = Role.Checkbox,
+        onClick = {
+          sensory?.chip()
+          onClick()
+        }
+      )
+      .semantics {
+        this.selected = selected
+      },
+    shape = shape,
+    color = bg,
+    border = BorderStroke(if (selected) 1.75.dp else 1.25.dp, borderColor)
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      if (leadingIcon != null) {
+        Icon(
+          imageVector = leadingIcon,
+          contentDescription = null,
+          tint = fgColor,
+          modifier = Modifier.size(16.dp)
+        )
+      }
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = fgColor,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis
+      )
+    }
+  }
+}
+
+@Composable
+fun TallySpringIconButton(
+  onClick: () -> Unit,
+  contentDescription: String?,
+  icon: ImageVector,
+  modifier: Modifier = Modifier,
+  tint: Color = LocalGlassTokens.current.textPrimary,
+  enabled: Boolean = true,
+  reduceMotion: Boolean = false
+) {
+  val sensory = LocalSensoryFeedback.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val isPressed by interactionSource.collectIsPressedAsState()
+  val scale by animateFloatAsState(
+    targetValue = if (isPressed && enabled && !reduceMotion) 0.86f else 1f,
+    animationSpec = spring(dampingRatio = 0.70f, stiffness = 450f),
+    label = "icon_btn_scale"
+  )
+
+  Box(
+    modifier = modifier
+      .minimumInteractiveComponentSize()
+      .size(48.dp)
+      .graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+      }
+      .clip(RoundedCornerShape(14.dp))
+      .clickable(
+        enabled = enabled,
+        interactionSource = interactionSource,
+        indication = androidx.compose.material3.ripple(bounded = true),
+        role = Role.Button,
+        onClick = {
+          sensory?.tap()
+          onClick()
+        }
+      ),
+    contentAlignment = Alignment.Center
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = contentDescription,
+      tint = if (enabled) tint else tint.copy(alpha = 0.4f),
+      modifier = Modifier.size(22.dp)
     )
   }
 }
@@ -323,19 +536,21 @@ fun RiskBadge(
   val (bg, fg) = when (risk) {
     RiskClassification.SAFE_CANDIDATE -> glass.accentMint.copy(alpha = 0.16f) to glass.accentMint
     RiskClassification.REVIEW_REQUIRED -> glass.warningAmber.copy(alpha = 0.18f) to glass.warningAmber
-    RiskClassification.PROTECTED -> glass.accentBlue.copy(alpha = 0.12f) to glass.accentBlue
+    RiskClassification.PROTECTED -> glass.accentBlue.copy(alpha = 0.14f) to glass.accentBlue
   }
+  val shape = RoundedCornerShape(10.dp)
   Box(
     modifier = modifier
-      .clip(RoundedCornerShape(50))
+      .clip(shape)
       .background(bg)
-      .padding(horizontal = 10.dp, vertical = 4.dp)
+      .border(1.dp, fg.copy(alpha = 0.36f), shape)
+      .padding(horizontal = 9.dp, vertical = 4.dp)
   ) {
     Text(
       text = risk.label,
       style = MaterialTheme.typography.labelMedium,
       color = fg,
-      fontWeight = FontWeight.SemiBold,
+      fontWeight = FontWeight.Bold,
       maxLines = 1
     )
   }
@@ -354,24 +569,22 @@ fun AnimatedStorageRing(
 
   val animatedSweep by animateFloatAsState(
     targetValue = usedFraction * 360f,
-    animationSpec = tween(
-      durationMillis = if (reduceMotion) 0 else 900,
-      easing = FastOutSlowInEasing
-    ),
+    animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.84f, stiffness = 220f),
     label = "luma_ring_sweep"
   )
 
   val trackColor = glass.hairline
+  val blue = glass.accentBlue
   val mint = glass.accentMint
   val sky = glass.accentSky
-  val lavender = glass.accentLavender
+  val coral = glass.accentCoral
 
   Box(
     modifier = modifier.size(188.dp),
     contentAlignment = Alignment.Center
   ) {
     Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-      val strokeWidth = 14.dp.toPx()
+      val strokeWidth = 15.dp.toPx()
       val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
       val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
 
@@ -388,7 +601,11 @@ fun AnimatedStorageRing(
       if (animatedSweep > 0f) {
         drawArc(
           brush = Brush.sweepGradient(
-            colors = listOf(mint, sky, lavender, mint)
+            colors = if (usedFraction >= 0.80f) {
+              listOf(coral, glass.warningAmber, blue, coral)
+            } else {
+              listOf(blue, sky, mint, blue)
+            }
           ),
           startAngle = -90f,
           sweepAngle = animatedSweep,
@@ -405,7 +622,7 @@ fun AnimatedStorageRing(
         text = FormatUtils.formatStorageBytes(freeBytes),
         style = MaterialTheme.typography.headlineMedium,
         color = glass.textPrimary,
-        fontWeight = FontWeight.Bold
+        fontWeight = FontWeight.ExtraBold
       )
       Text(
         text = "free space",
@@ -559,6 +776,7 @@ fun FileThumbnailTile(
 ) {
   val glass = LocalGlassTokens.current
   val context = LocalContext.current
+  val sensory = LocalSensoryFeedback.current
   val kind = remember(item.uniqueKey) {
     com.nishant.cleanerpro.engine.FileThumbnailResolver.detectKind(item)
   }
@@ -590,7 +808,7 @@ fun FileThumbnailTile(
 
   val imageFailed = remember(item.uniqueKey) { androidx.compose.runtime.mutableStateOf(false) }
 
-  val shape = RoundedCornerShape(16.dp)
+  val shape = RoundedCornerShape(14.dp)
   val (bgTint, iconTint, iconVector) = categoryTileAppearance(item.category, glass)
   val extBadge = remember(item.uniqueKey) {
     when {
@@ -606,8 +824,17 @@ fun FileThumbnailTile(
       .size(size)
       .clip(shape)
       .background(bgTint)
-      .border(0.5.dp, glass.hairline, shape)
-      .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+      .border(1.dp, glass.hairlineStrong, shape)
+      .then(
+        if (onClick != null) {
+          Modifier.clickable {
+            sensory?.tap()
+            onClick()
+          }
+        } else {
+          Modifier
+        }
+      ),
     contentAlignment = Alignment.Center
   ) {
     when {
@@ -714,7 +941,7 @@ fun SkeletonGlassRow(modifier: Modifier = Modifier) {
       Box(
         modifier = Modifier
           .size(46.dp)
-          .clip(RoundedCornerShape(16.dp))
+          .clip(RoundedCornerShape(14.dp))
           .background(glass.hairline.copy(alpha = alpha))
       )
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -752,4 +979,130 @@ fun openItemInSystemViewer(context: Context, item: IndexedFileItem): Boolean {
     context.startActivity(Intent.createChooser(intent, "Preview ${item.name}"))
     true
   }.getOrDefault(false)
+}
+
+@Composable
+fun TallyRollingBytesText(
+  bytes: Long,
+  formatter: (Long) -> String = FormatUtils::formatBytes,
+  style: TextStyle = MaterialTheme.typography.titleMedium,
+  color: Color = LocalGlassTokens.current.textPrimary,
+  fontWeight: FontWeight = FontWeight.Bold,
+  textAlign: TextAlign? = null,
+  reduceMotion: Boolean = false,
+  modifier: Modifier = Modifier
+) {
+  val animatedBytes by animateFloatAsState(
+    targetValue = bytes.coerceAtLeast(0L).toFloat(),
+    animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.86f, stiffness = 320f),
+    label = "tally_rolling_bytes"
+  )
+  val shown = if (reduceMotion) bytes else animatedBytes.toLong().coerceAtLeast(0L)
+  Text(
+    text = formatter(shown),
+    style = style,
+    color = color,
+    fontWeight = fontWeight,
+    textAlign = textAlign,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier
+  )
+}
+
+@Composable
+fun TallyRollingIntText(
+  value: Int,
+  prefix: String = "",
+  suffix: String = "",
+  style: TextStyle = MaterialTheme.typography.titleMedium,
+  color: Color = LocalGlassTokens.current.textPrimary,
+  fontWeight: FontWeight = FontWeight.Bold,
+  reduceMotion: Boolean = false,
+  modifier: Modifier = Modifier
+) {
+  val animatedVal by animateFloatAsState(
+    targetValue = value.toFloat(),
+    animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.86f, stiffness = 320f),
+    label = "tally_rolling_int"
+  )
+  val shown = if (reduceMotion) value else animatedVal.toInt()
+  Text(
+    text = "$prefix$shown$suffix",
+    style = style,
+    color = color,
+    fontWeight = fontWeight,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier
+  )
+}
+
+@Composable
+fun TallyCapsuleGauge(
+  fraction: Float,
+  fillColor: Color,
+  secondaryColor: Color? = null,
+  trackColor: Color = LocalGlassTokens.current.surfaceSoft,
+  height: Dp = 12.dp,
+  reduceMotion: Boolean = false,
+  modifier: Modifier = Modifier
+) {
+  val clamped = fraction.coerceIn(0f, 1f)
+  val animatedFraction by animateFloatAsState(
+    targetValue = clamped,
+    animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.82f, stiffness = 320f),
+    label = "tally_capsule_fill"
+  )
+  val shape = CircleShape
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .height(height)
+      .clip(shape)
+      .background(trackColor)
+  ) {
+    if (animatedFraction > 0.005f) {
+      val brush = Brush.horizontalGradient(
+        listOf(fillColor, secondaryColor ?: fillColor)
+      )
+      Box(
+        modifier = Modifier
+          .fillMaxWidth(animatedFraction.coerceIn(0.02f, 1f))
+          .height(height)
+          .clip(shape)
+          .background(brush)
+      )
+    }
+  }
+}
+
+@Composable
+fun StaggeredTallyReveal(
+  index: Int,
+  reduceMotion: Boolean = false,
+  content: @Composable () -> Unit
+) {
+  var visible by remember { mutableStateOf(reduceMotion) }
+  LaunchedEffect(index, reduceMotion) {
+    if (reduceMotion) {
+      visible = true
+    } else {
+      delay((index.coerceIn(0, 10) * 40L))
+      visible = true
+    }
+  }
+  val progress by animateFloatAsState(
+    targetValue = if (visible) 1f else 0f,
+    animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.82f, stiffness = 350f),
+    label = "tally_stagger_$index"
+  )
+  Box(
+    modifier = Modifier.graphicsLayer {
+      alpha = progress
+      translationY = if (reduceMotion) 0f else (1f - progress) * 28f
+    }
+  ) {
+    content()
+  }
 }

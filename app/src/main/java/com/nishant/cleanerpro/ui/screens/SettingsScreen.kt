@@ -21,10 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Edit
@@ -56,7 +53,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nishant.cleanerpro.data.local.AppThemeMode
-import com.nishant.cleanerpro.data.remote.UiState
 import com.nishant.cleanerpro.domain.model.GreetingStyle
 import com.nishant.cleanerpro.domain.model.HapticStrength
 import com.nishant.cleanerpro.domain.model.SoundTheme
@@ -103,8 +99,6 @@ fun SettingsScreen(
   onClearLocalHistory: () -> Unit,
   onReopenOnboarding: () -> Unit,
   onReplayOpeningAnimation: () -> Unit,
-  onSyncCloudNow: () -> Unit = {},
-  onSignOut: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
@@ -133,38 +127,15 @@ fun SettingsScreen(
           color = glass.textPrimary
         )
         Text(
-          text = "Account, cloud sync, theme, sensory audio & haptics, and diagnostics",
+          text = "Local account, theme, sensory audio & haptics, reminders & diagnostics",
           style = MaterialTheme.typography.bodyMedium,
           color = glass.textSecondary
         )
       }
 
-      // Firebase Account & Cloud Sync Card
+      // Local Account Setup Card (No Gmail / No email required)
       item {
-        val displayTitle = state.settings.profileName.ifBlank {
-          state.cloudEmail?.substringBefore('@')
-            ?: state.cloudPhone
-            ?: "Cleaner Pro Account"
-        }
-        val identitySubtitle = state.cloudEmail
-          ?: state.cloudPhone
-          ?: state.settings.deviceLabel
-        val syncBadgeText = when (val cloud = state.cloudProfileState) {
-          UiState.Loading -> "Syncing with Cloud..."
-          is UiState.Error -> "Cloud Offline • ${cloud.message.take(28)}"
-          is UiState.Success -> "${state.authProviderLabel} • Synced"
-        }
-        val syncBadgeColor = when (state.cloudProfileState) {
-          is UiState.Error -> glass.warningAmber
-          UiState.Loading -> glass.accentBlue
-          is UiState.Success -> glass.accentMint
-        }
-        val cloudLogsCount = (state.cloudCleanupLogsState as? UiState.Success)?.data?.size ?: 0
-        val cloudReclaimedTotal = (state.cloudCleanupLogsState as? UiState.Success)
-          ?.data
-          ?.sumOf { it.reclaimedBytes }
-          ?: 0L
-
+        val hasName = state.settings.profileName.isNotBlank()
         GlassCard(
           elevated = true,
           hapticsEnabled = haptics,
@@ -183,77 +154,38 @@ fun SettingsScreen(
               modifier = Modifier.weight(1f)
             ) {
               LocalAccountAvatar(
-                name = displayTitle,
+                name = state.settings.profileName,
                 avatarId = state.settings.avatarId,
                 size = 52.dp
               )
               Column {
                 Text(
-                  text = displayTitle,
+                  text = if (hasName) state.settings.profileName else "Set Up Local Account",
                   style = MaterialTheme.typography.titleMedium,
                   color = glass.textPrimary
                 )
                 Text(
-                  text = "$identitySubtitle • Goal: ${state.settings.storageGoalFreeGb} GB free",
+                  text = "${state.settings.deviceLabel} • Goal: ${state.settings.storageGoalFreeGb} GB free",
                   style = MaterialTheme.typography.bodySmall,
                   color = glass.textSecondary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Box(
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(glass.accentMint.copy(alpha = 0.14f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
-                  Box(
-                    modifier = Modifier
-                      .clip(RoundedCornerShape(10.dp))
-                      .background(syncBadgeColor.copy(alpha = 0.14f))
-                      .padding(horizontal = 8.dp, vertical = 3.dp)
-                  ) {
-                    Text(
-                      text = syncBadgeText,
-                      style = MaterialTheme.typography.labelSmall,
-                      color = syncBadgeColor,
-                      fontWeight = FontWeight.SemiBold
-                    )
-                  }
-                  if (cloudLogsCount > 0) {
-                    Text(
-                      text = "$cloudLogsCount synced • ${FormatUtils.formatBytes(cloudReclaimedTotal)}",
-                      style = MaterialTheme.typography.labelSmall,
-                      color = glass.textTertiary
-                    )
-                  }
+                  Text(
+                    text = "No Gmail • Saved on device",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glass.accentMint,
+                    fontWeight = FontWeight.SemiBold
+                  )
                 }
               }
             }
-            Icon(Icons.Outlined.Edit, contentDescription = "Edit account profile", tint = glass.accentBlue)
-          }
-
-          Spacer(modifier = Modifier.height(12.dp))
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-          ) {
-            GlassActionButton(
-              text = "Sync Now",
-              icon = if (state.cloudProfileState is UiState.Success) Icons.Outlined.CloudDone else Icons.Outlined.CloudSync,
-              isPrimary = false,
-              compact = true,
-              hapticsEnabled = haptics,
-              reduceMotion = reduceMotion,
-              onClick = onSyncCloudNow,
-              modifier = Modifier.weight(1f).testTag("sync_cloud_button")
-            )
-            GlassActionButton(
-              text = "Sign Out",
-              icon = Icons.AutoMirrored.Outlined.Logout,
-              isDestructive = true,
-              compact = true,
-              hapticsEnabled = haptics,
-              reduceMotion = reduceMotion,
-              onClick = onSignOut,
-              modifier = Modifier.weight(1f).testTag("sign_out_button")
-            )
+            Icon(Icons.Outlined.Edit, contentDescription = "Edit local account", tint = glass.accentBlue)
           }
         }
       }
@@ -797,11 +729,11 @@ fun SettingsScreen(
       onDismissRequest = { showAccountDialog = false },
       containerColor = glass.surfaceWhite,
       shape = RoundedCornerShape(24.dp),
-      title = { Text("Account Profile & Cloud Sync") },
+      title = { Text("Local Account Setup") },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text(
-            text = "Saved on this device and synced privately to your Firebase account.",
+            text = "Saved locally on this device. No Gmail or email needed.",
             style = MaterialTheme.typography.bodySmall,
             color = glass.accentMint
           )

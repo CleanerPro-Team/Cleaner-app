@@ -1,12 +1,9 @@
 package com.nishant.cleanerpro
 
 import android.app.Application
-import com.example.R
-import com.google.firebase.firestore.FirebaseFirestore
 import com.nishant.cleanerpro.data.local.CleanerDatabase
 import com.nishant.cleanerpro.data.local.CleanerPreferences
 import com.nishant.cleanerpro.data.local.CleanerRepository
-import com.nishant.cleanerpro.data.remote.FirebaseCloudRepository
 import com.nishant.cleanerpro.engine.ApkInspector
 import com.nishant.cleanerpro.engine.AppAnalyzerEngine
 import com.nishant.cleanerpro.engine.CleanupExecutor
@@ -21,13 +18,7 @@ import com.nishant.cleanerpro.engine.StorageVolumeInspector
 
 class AppContainer(application: Application) {
   private val database = CleanerDatabase.getInstance(application)
-  val preferences = CleanerPreferences(application)
-  val firestore: FirebaseFirestore by lazy {
-    FirebaseFirestore.getInstance(application.getString(R.string.firestore_database_id))
-  }
-  val cloudRepository: FirebaseCloudRepository by lazy {
-    FirebaseCloudRepository(firestore)
-  }
+  private val preferences = CleanerPreferences(application)
 
   val repository = CleanerRepository(
     scanDao = database.scanDao(),

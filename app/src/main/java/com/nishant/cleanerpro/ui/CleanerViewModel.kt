@@ -7,13 +7,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nishant.cleanerpro.AppContainer
-import com.nishant.cleanerpro.data.remote.CloudCleanupLog
-import com.nishant.cleanerpro.data.remote.UiState
-import com.nishant.cleanerpro.data.remote.UserCloudProfile
 import com.nishant.cleanerpro.data.local.AppThemeMode
 import com.nishant.cleanerpro.data.local.AutomationAlertEntity
 import com.nishant.cleanerpro.data.local.BatteryTelemetryEntity
@@ -61,10 +55,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -141,13 +133,7 @@ data class CleanerUiState(
   val photoPickerItems: List<IndexedFileItem> = emptyList(),
   val photoPickerDuplicates: List<DuplicateGroup> = emptyList(),
   val statusBanner: String? = null,
-  val precomputedBreakdown: CategorizedFilesBreakdown? = null,
-  val currentUserId: String = "",
-  val cloudEmail: String? = null,
-  val cloudPhone: String? = null,
-  val authProviderLabel: String = "Google",
-  val cloudProfileState: UiState<UserCloudProfile?> = UiState.Loading,
-  val cloudCleanupLogsState: UiState<List<CloudCleanupLog>> = UiState.Loading
+  val precomputedBreakdown: CategorizedFilesBreakdown? = null
 ) {
   val primaryVolume: StorageVolumeInfo?
     get() = volumes.firstOrNull { it.isPrimary } ?: volumes.firstOrNull()
@@ -233,8 +219,7 @@ data class CleanerUiState(
 
 class CleanerViewModel(
   private val appContext: Context,
-  private val container: AppContainer,
-  private val currentUserId: String
+  private val container: AppContainer
 ) : ViewModel() {
 
   private val _volumes = MutableStateFlow<List<StorageVolumeInfo>>(emptyList())
@@ -270,49 +255,6 @@ class CleanerViewModel(
   private var lastTelemetryWriteAtMillis: Long = 0L
   private var pendingAllRequestedItems: List<IndexedFileItem> = emptyList()
   private var pendingAllowProtectedOverride: Boolean = false
-
-  private val cloudProfileFlow: StateFlow<UiState<UserCloudProfile?>> =
-    container.cloudRepository.observeUserProfile(currentUserId)
-      .map<UserCloudProfile?, UiState<UserCloudProfile?>> { UiState.Success(it) }
-      .catch { error ->
-        val firestoreError = generateSequence(error) { it.cause }
-          .filterIsInstance<FirebaseFirestoreException>()
-          .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val rootError = firestoreError ?: error
-        Log.w(VM_TAG, "Error observing cloud profile", rootError)
-        emit(UiState.Error(rootError.localizedMessage ?: "Failed to sync profile"))
-      }
-      .stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = UiState.Loading
-      )
-
-  private val cloudCleanupLogsFlow: StateFlow<UiState<List<CloudCleanupLog>>> =
-    container.cloudRepository.observeCleanupLogs(currentUserId)
-      .map<List<CloudCleanupLog>, UiState<List<CloudCleanupLog>>> { UiState.Success(it) }
-      .catch { error ->
-        val firestoreError = generateSequence(error) { it.cause }
-          .filterIsInstance<FirebaseFirestoreException>()
-          .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val rootError = firestoreError ?: error
-        Log.w(VM_TAG, "Error observing cloud cleanup logs", rootError)
-        emit(UiState.Error(rootError.localizedMessage ?: "Failed to load cloud history"))
-      }
-      .stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = UiState.Loading
-      )
-
-  private val cloudSyncBundleFlow = combine(
-    cloudProfileFlow,
-    cloudCleanupLogsFlow
-  ) { profileState, logsState ->
-    profileState to logsState
-  }
 
   private val roomCoreFlow = combine(
     container.repository.latestSession,
@@ -413,9 +355,8 @@ class CleanerViewModel(
 
   val uiState: StateFlow<CleanerUiState> = combine(
     roomAndSuiteMetaFlow,
-    runtimeUiMetaFlow,
-    cloudSyncBundleFlow
-  ) { room, runtime, cloudBundle ->
+    runtimeUiMetaFlow
+  ) { room, runtime ->
     val core = room.core
     val suite = room.suite
     val intel = room.intel
@@ -424,8 +365,6 @@ class CleanerViewModel(
     val action = runtime.action
     val extras = runtime.extras
     val pickerRam = runtime.pickerRam
-    val authUser = runCatching { Firebase.auth.currentUser }.getOrNull()
-    val isPhoneAuth = authUser?.phoneNumber?.isNotBlank() == true && authUser.email.isNullOrBlank()
 
     CleanerUiState(
       volumes = transient.volumes,
@@ -466,18 +405,12 @@ class CleanerViewModel(
       photoPickerItems = pickerRam.photoPickerItems,
       photoPickerDuplicates = pickerRam.photoPickerDuplicates,
       statusBanner = pickerRam.banner,
-      precomputedBreakdown = pickerRam.breakdown,
-      currentUserId = currentUserId,
-      cloudEmail = authUser?.email,
-      cloudPhone = authUser?.phoneNumber,
-      authProviderLabel = if (isPhoneAuth) "Phone OTP" else "Google",
-      cloudProfileState = cloudBundle.first,
-      cloudCleanupLogsState = cloudBundle.second
+      precomputedBreakdown = pickerRam.breakdown
     )
   }.stateIn(
     scope = viewModelScope,
     started = SharingStarted.WhileSubscribed(5_000),
-    initialValue = CleanerUiState(currentUserId = currentUserId)
+    initialValue = CleanerUiState()
   )
 
   init {
@@ -486,53 +419,10 @@ class CleanerViewModel(
         container.repository.incrementLaunchCountAndMigrateSchema()
       }
     }
-    bootstrapCloudSync()
     refreshEnvironment()
     observeHydratedArtifacts()
     refreshFileManagerPanes()
     rescheduleAutomationFromSettings()
-  }
-
-  private fun bootstrapCloudSync() {
-    if (currentUserId.isBlank()) return
-    viewModelScope.launch(Dispatchers.IO) {
-      val authUser = runCatching { Firebase.auth.currentUser }.getOrNull()
-      val settled = cloudProfileFlow.filter { it !is UiState.Loading }.first()
-      val local = container.repository.settings.first()
-      when (settled) {
-        is UiState.Success -> {
-          val cloud = settled.data
-          if (cloud != null) {
-            if (local.profileName.isBlank() && cloud.displayName.isNotBlank()) {
-              container.repository.saveLocalAccount(
-                name = cloud.displayName,
-                deviceLabel = cloud.deviceLabel,
-                avatarId = cloud.avatarId.toInt(),
-                storageGoalFreeGb = cloud.storageGoalFreeGb.toInt()
-              )
-            }
-          } else {
-            val fallbackName = local.profileName.ifBlank {
-              authUser?.displayName?.takeIf { it.isNotBlank() }
-                ?: authUser?.email?.substringBefore('@')
-                ?: authUser?.phoneNumber
-                ?: ""
-            }
-            if (local.profileName.isBlank() && fallbackName.isNotBlank()) {
-              container.repository.saveLocalAccount(
-                name = fallbackName,
-                deviceLabel = local.deviceLabel,
-                avatarId = local.avatarId,
-                storageGoalFreeGb = local.storageGoalFreeGb
-              )
-            }
-            syncCloudProfileInternal(showSuccessBanner = false)
-          }
-        }
-        is UiState.Error -> Unit
-        UiState.Loading -> Unit
-      }
-    }
   }
 
   private fun observeHydratedArtifacts() {
@@ -1348,26 +1238,11 @@ class CleanerViewModel(
     _cleanupProgressPair.value = 0 to 0
     pendingAllRequestedItems = emptyList()
     _lastCleanupResult.value = result
-    val deletedOutcomes = result.outcomes.filter { it.status == DeletionStatus.DELETED }
-    val deletedKeys = deletedOutcomes.map { it.item.uniqueKey }.toSet()
+    val deletedKeys = result.outcomes
+      .filter { it.status == DeletionStatus.DELETED }
+      .map { it.item.uniqueKey }
+      .toSet()
     _selectedKeys.update { it - deletedKeys }
-    if (result.deletedCount > 0 && currentUserId.isNotBlank()) {
-      viewModelScope.launch(Dispatchers.IO) {
-        val currentSettings = container.repository.settings.first()
-        val categories = deletedOutcomes
-          .map { it.item.category.label }
-          .distinct()
-          .take(3)
-          .joinToString(", ")
-          .ifBlank { "Safe Cleanup" }
-        container.cloudRepository.recordCleanupLog(
-          deviceLabel = currentSettings.deviceLabel,
-          categorySummary = categories,
-          deletedCount = result.deletedCount,
-          reclaimedBytes = result.verifiedDeletedBytes
-        )
-      }
-    }
     refreshEnvironment()
     refreshFileManagerPanes()
   }
@@ -1589,41 +1464,6 @@ class CleanerViewModel(
     }
   }
 
-  fun syncCloudProfileNow() {
-    viewModelScope.launch(Dispatchers.IO) {
-      syncCloudProfileInternal(showSuccessBanner = true)
-    }
-  }
-
-  private suspend fun syncCloudProfileInternal(showSuccessBanner: Boolean) {
-    if (currentUserId.isBlank()) return
-    val authUser = runCatching { Firebase.auth.currentUser }.getOrNull() ?: return
-    val settings = container.repository.settings.first()
-    val provider = if (authUser.phoneNumber?.isNotBlank() == true && authUser.email.isNullOrBlank()) {
-      "phone"
-    } else {
-      "google"
-    }
-    val res = container.cloudRepository.syncUserProfile(
-      displayName = settings.profileName,
-      email = authUser.email,
-      phoneNumber = authUser.phoneNumber,
-      authProvider = provider,
-      deviceLabel = settings.deviceLabel,
-      avatarId = settings.avatarId,
-      storageGoalFreeGb = settings.storageGoalFreeGb,
-      themeMode = settings.themeMode.name,
-      greetingStyle = settings.greetingStyle.name,
-      largeFileThresholdMb = (settings.largeFileThresholdBytes / (1024L * 1024L)).coerceIn(5L, 2048L)
-    )
-    if (showSuccessBanner) {
-      _statusBanner.value = res.fold(
-        onSuccess = { "Synced profile & preferences to Firebase Cloud" },
-        onFailure = { err -> "Cloud sync failed: ${err.localizedMessage ?: "Check connection"}" }
-      )
-    }
-  }
-
   // --- Local Account & Settings ---
 
   fun saveLocalAccount(
@@ -1634,30 +1474,23 @@ class CleanerViewModel(
   ) {
     viewModelScope.launch {
       container.repository.saveLocalAccount(name, deviceLabel, avatarId, storageGoalFreeGb)
-      syncCloudProfileInternal(showSuccessBanner = false)
-      _statusBanner.value = "Account profile saved & synced"
+      _statusBanner.value = "Local account saved on device"
     }
   }
 
   fun clearLocalAccount() {
     viewModelScope.launch {
       container.repository.clearLocalAccount()
-      _statusBanner.value = "Local profile reset"
+      _statusBanner.value = "Local account reset"
     }
   }
 
   fun setProfileName(name: String) {
-    viewModelScope.launch {
-      container.repository.setProfileName(name)
-      syncCloudProfileInternal(showSuccessBanner = false)
-    }
+    viewModelScope.launch { container.repository.setProfileName(name) }
   }
 
   fun setThemeMode(mode: AppThemeMode) {
-    viewModelScope.launch {
-      container.repository.setThemeMode(mode)
-      syncCloudProfileInternal(showSuccessBanner = false)
-    }
+    viewModelScope.launch { container.repository.setThemeMode(mode) }
   }
 
   fun setHapticsEnabled(enabled: Boolean) {
@@ -1792,15 +1625,11 @@ class CleanerViewModel(
   }
 
   companion object {
-    fun factory(
-      appContext: Context,
-      container: AppContainer,
-      currentUserId: String
-    ): ViewModelProvider.Factory =
+    fun factory(appContext: Context, container: AppContainer): ViewModelProvider.Factory =
       object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-          return CleanerViewModel(appContext.applicationContext, container, currentUserId) as T
+          return CleanerViewModel(appContext.applicationContext, container) as T
         }
       }
   }

@@ -68,10 +68,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -93,7 +91,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -102,13 +99,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.nishant.cleanerpro.AppContainer
-import com.nishant.cleanerpro.data.local.CleanerSettings
-import com.nishant.cleanerpro.data.remote.isFirebaseConfigured
-import com.nishant.cleanerpro.data.remote.signOutFirebase
 import com.nishant.cleanerpro.ui.components.CleanupReviewBottomSheet
 import com.nishant.cleanerpro.ui.components.CleanupVerificationDialog
 import com.nishant.cleanerpro.ui.components.LiquidGlassBackground
@@ -117,7 +108,6 @@ import com.nishant.cleanerpro.ui.components.OriginalPreviewBottomSheet
 import com.nishant.cleanerpro.ui.components.SmartScanOrbModal
 import com.nishant.cleanerpro.ui.components.rememberSensoryFeedbackController
 import com.nishant.cleanerpro.ui.screens.AppLockScreen
-import com.nishant.cleanerpro.ui.screens.AuthScreen
 import com.nishant.cleanerpro.ui.screens.CleanCategoryFilter
 import com.nishant.cleanerpro.ui.screens.CleanScreen
 import com.nishant.cleanerpro.ui.screens.DashboardScreen
@@ -152,99 +142,18 @@ fun CleanerProApp(
   skipLaunchSplash: Boolean = false
 ) {
   val context = LocalContext.current
-  val localSettings by container.preferences.settingsFlow.collectAsStateWithLifecycle(
-    initialValue = CleanerSettings()
+  val viewModel: CleanerViewModel = viewModel(
+    factory = CleanerViewModel.factory(context, container)
   )
-  val firebaseReady = remember(context) { isFirebaseConfigured(context) }
-  val auth = remember(firebaseReady) { if (firebaseReady) Firebase.auth else null }
-  var currentUser by remember(auth) { mutableStateOf(auth?.currentUser) }
-  DisposableEffect(auth) {
-    if (auth == null) {
-      onDispose { }
-    } else {
-      val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-        currentUser = firebaseAuth.currentUser
-      }
-      auth.addAuthStateListener(listener)
-      onDispose { auth.removeAuthStateListener(listener) }
-    }
-  }
+  val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-  var showSplash by rememberSaveable { mutableStateOf(!skipLaunchSplash) }
-  var pendingScanOnSignIn by rememberSaveable { mutableStateOf(false) }
-
-  val preAuthSensory = rememberSensoryFeedbackController(
-    hapticsEnabled = localSettings.hapticsEnabled,
-    hapticStrength = localSettings.hapticStrength,
-    soundEffectsEnabled = localSettings.soundEffectsEnabled,
-    soundTheme = localSettings.soundTheme
-  )
-
-  CleanerProTheme(themeMode = localSettings.themeMode) {
-    val user = currentUser
-    if (user == null) {
-      val primaryVol = remember { container.volumeInspector.inspectVolumes().firstOrNull() }
-      CompositionLocalProvider(LocalSensoryFeedback provides preAuthSensory) {
-        LiquidGlassBackground(reduceMotion = localSettings.reduceMotion) {
-          if (showSplash) {
-            FullHeroOpeningExperience(
-              profileName = localSettings.profileName,
-              freeStorageBytes = primaryVol?.freeBytes ?: 0L,
-              totalStorageBytes = primaryVol?.totalBytes ?: 0L,
-              reduceMotion = localSettings.reduceMotion,
-              skipIntroSlides = !localSettings.openingAnimationEnabled,
-              greetingStyle = localSettings.greetingStyle,
-              goalFreeGb = localSettings.storageGoalFreeGb,
-              safeJunkBytes = 0L,
-              variantSeed = localSettings.launchCount,
-              onStartCleaning = { showSplash = false },
-              onScanMyPhone = {
-                pendingScanOnSignIn = true
-                showSplash = false
-              }
-            )
-          } else {
-            AuthScreen(
-              reduceMotion = localSettings.reduceMotion,
-              onAuthSuccess = { currentUser = Firebase.auth.currentUser }
-            )
-          }
-        }
-      }
-    } else {
-      val uid = user.uid
-      key(uid) {
-        val viewModel: CleanerViewModel = viewModel(
-          key = uid,
-          factory = CleanerViewModel.factory(context, container, uid)
-        )
-        val state by viewModel.uiState.collectAsStateWithLifecycle()
-        val credentialManager = remember(context) { CredentialManager.create(context) }
-        val signOutScope = rememberCoroutineScope()
-
-        LaunchedEffect(uid, pendingScanOnSignIn, state.settings.hasCompletedOnboarding) {
-          if (pendingScanOnSignIn && state.settings.hasCompletedOnboarding) {
-            pendingScanOnSignIn = false
-            viewModel.startDeepScan(quickCleanAfter = false)
-          }
-        }
-
-        CleanerProShell(
-          container = container,
-          viewModel = viewModel,
-          state = state,
-          initialShowSplash = showSplash,
-          onSplashDismissed = { showSplash = false },
-          onSignOut = {
-            signOutFirebase(
-              credentialManager = credentialManager,
-              scope = signOutScope,
-              onSignOutComplete = { currentUser = Firebase.auth.currentUser }
-            )
-          }
-        )
-      }
-    }
+  CleanerProTheme(themeMode = state.settings.themeMode) {
+    CleanerProShell(
+      container = container,
+      viewModel = viewModel,
+      state = state,
+      skipLaunchSplash = skipLaunchSplash
+    )
   }
 }
 
@@ -253,9 +162,7 @@ private fun CleanerProShell(
   container: AppContainer,
   viewModel: CleanerViewModel,
   state: CleanerUiState,
-  initialShowSplash: Boolean,
-  onSplashDismissed: () -> Unit,
-  onSignOut: () -> Unit
+  skipLaunchSplash: Boolean
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -264,7 +171,7 @@ private fun CleanerProShell(
   val currentRoute = backStackEntry?.destination?.route ?: "home"
   val snackbarHostState = remember { SnackbarHostState() }
 
-  var showSplash by rememberSaveable { mutableStateOf(initialShowSplash) }
+  var showSplash by rememberSaveable { mutableStateOf(!skipLaunchSplash) }
   var replaySplashRequested by rememberSaveable { mutableStateOf(false) }
   var forceShowOnboarding by rememberSaveable { mutableStateOf(false) }
   var pendingScanAfterOnboarding by rememberSaveable { mutableStateOf(false) }
@@ -451,12 +358,10 @@ private fun CleanerProShell(
           onStartCleaning = {
             showSplash = false
             replaySplashRequested = false
-            onSplashDismissed()
           },
           onScanMyPhone = {
             showSplash = false
             replaySplashRequested = false
-            onSplashDismissed()
             if (state.settings.hasCompletedOnboarding && !forceShowOnboarding) {
               viewModel.startDeepScan(quickCleanAfter = false)
             } else {
@@ -688,9 +593,7 @@ private fun CleanerProShell(
                     onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                     onClearLocalHistory = viewModel::clearAllLocalHistory,
                     onReopenOnboarding = { forceShowOnboarding = true },
-                    onReplayOpeningAnimation = { replaySplashRequested = true },
-                    onSyncCloudNow = viewModel::syncCloudProfileNow,
-                    onSignOut = onSignOut
+                    onReplayOpeningAnimation = { replaySplashRequested = true }
                   )
                 }
               }

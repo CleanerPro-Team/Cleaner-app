@@ -1109,15 +1109,15 @@ private fun OnboardingPrivacyPanel() {
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-          text = "File scanning & cleaning run directly on your device. Only your profile & cleanup totals sync safely to your Firebase account.",
+          text = "File scanning & cleaning run directly on your device. Real storage numbers only, zero tracking, and no Gmail login needed.",
           style = MaterialTheme.typography.bodyMedium,
           color = glass.textSecondary,
           textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          ProofPill("On-device scan")
-          ProofPill("Cloud sync")
+          ProofPill("On-device")
+          ProofPill("No Gmail needed")
           ProofPill("Real numbers")
         }
       }
@@ -1151,12 +1151,12 @@ private fun OnboardingLocalAccountPanel(
       LocalAccountAvatar(name = name, avatarId = avatarId, size = 58.dp)
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = "Personalize Your Profile",
+          text = "Set Up Your Account",
           style = MaterialTheme.typography.headlineSmall,
           color = glass.textPrimary
         )
         Text(
-          text = "Synced privately to your signed-in Google or Phone account.",
+          text = "Saved locally on this phone — no Gmail or password required.",
           style = MaterialTheme.typography.bodySmall,
           color = glass.accentMint,
           fontWeight = FontWeight.SemiBold

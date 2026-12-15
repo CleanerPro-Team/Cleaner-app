@@ -1,5 +1,6 @@
 package com.nishant.cleanerpro.ui
 
+import android.app.Activity
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -8,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.nishant.cleanerpro.AppContainer
+import com.nishant.cleanerpro.data.remote.FirebaseAccountState
 import com.nishant.cleanerpro.data.local.AppThemeMode
 import com.nishant.cleanerpro.data.local.AutomationAlertEntity
 import com.nishant.cleanerpro.data.local.BatteryTelemetryEntity
@@ -82,6 +84,13 @@ data class FileManagerPaneState(
   val selectedKeys: Set<String> = emptySet(),
   val loading: Boolean = false,
   val errorMessage: String? = null
+)
+
+data class OptimizeProgressState(
+  val isOptimizing: Boolean = false,
+  val progress: Float = 0f,
+  val stageLabel: String = "",
+  val lastReclaimedBytes: Long? = null
 )
 
 data class CleanerUiState(
@@ -249,6 +258,9 @@ class CleanerViewModel(
   private val _photoPickerDuplicates = MutableStateFlow<List<DuplicateGroup>>(emptyList())
   private val _statusBanner = MutableStateFlow<String?>(null)
   private val _breakdown = MutableStateFlow(CategorizedFilesBreakdown())
+  private val _optimizeState = MutableStateFlow(OptimizeProgressState())
+  val optimizeState: StateFlow<OptimizeProgressState> = _optimizeState
+  val firebaseAccount: StateFlow<FirebaseAccountState> = container.authManager.accountState
 
   private var scanJob: Job? = null
   private var lastApkKeysSignature: Set<String> = emptySet()
@@ -709,6 +721,138 @@ class CleanerViewModel(
       return
     }
     executeImmediateItems(safeNow, allowProtectedOverride = false)
+  }
+
+  fun runOneClickOptimize() {
+    if (_optimizeState.value.isOptimizing) return
+    viewModelScope.launch {
+      _optimizeState.value = OptimizeProgressState(
+        isOptimizing = true,
+        progress = 0.14f,
+        stageLabel = "Scanning safe caches…"
+      )
+
+      var reclaimedBytes = 0L
+      var cleanedCount = 0
+
+      // 1. Clean accessible app caches safely (never touches personal files)
+      val apps = _installedApps.value.ifEmpty {
+        val showSystem = container.repository.settings.first().showSystemApps
+        container.appAnalyzerEngine.loadLaunchableApps(showSystem).also { _installedApps.value = it }
+      }
+      _optimizeState.value = _optimizeState.value.copy(progress = 0.46f, stageLabel = "Clearing app caches…")
+      val (clearedApps, appCacheBytes) = container.appAnalyzerEngine.clearAccessibleAppCaches(apps)
+      reclaimedBytes += appCacheBytes
+      cleanedCount += clearedApps
+
+      // 2. Clean verified SAFE_CANDIDATE temp/log/empty junk items (never personal photos/docs/videos)
+      _optimizeState.value = _optimizeState.value.copy(progress = 0.78f, stageLabel = "Removing temp & empty junk…")
+      val safeItems = uiState.value.safeCandidates.filter {
+        it.riskClassification == RiskClassification.SAFE_CANDIDATE
+      }
+      if (safeItems.isNotEmpty()) {
+        val prep = withContext(Dispatchers.IO) {
+          container.cleanupExecutor.prepareDeletion(safeItems, allowProtectedOverride = false)
+        }
+        if (prep is CleanupPreparation.ReadyToExecuteDirect) {
+          val s = uiState.value
+          val detected = s.latestSession?.let { it.safeCandidateBytes + it.reviewRequiredBytes + it.duplicateWastedBytes } ?: 0L
+          val reclaimable = s.safeCandidates.sumOf { it.sizeBytes }
+          val result = container.cleanupExecutor.executeCleanup(
+            requestedItems = safeItems,
+            allowProtectedOverride = false,
+            detectedCandidatesBytes = detected,
+            reclaimableCandidatesBytes = reclaimable
+          )
+          reclaimedBytes += result.verifiedDeletedBytes
+          cleanedCount += result.deletedCount
+        }
+      }
+
+      _optimizeState.value = OptimizeProgressState(
+        isOptimizing = false,
+        progress = 1f,
+        stageLabel = "Optimized",
+        lastReclaimedBytes = reclaimedBytes
+      )
+      refreshEnvironment()
+      container.authManager.syncCleanupSummary(reclaimedBytes, cleanedCount)
+      _statusBanner.value = if (reclaimedBytes > 0L) {
+        "Optimized! Safely freed ${FormatUtils.formatBytes(reclaimedBytes)} (personal files untouched)"
+      } else {
+        "Device cache is already clean — all personal files protected"
+      }
+    }
+  }
+
+  fun signInWithGoogle(activity: Activity, onDone: (Boolean, String?) -> Unit = { _, _ -> }) {
+    viewModelScope.launch {
+      container.authManager.signInWithGoogle(activity)
+        .onSuccess { acc ->
+          if (!acc.displayName.isNullOrBlank()) {
+            container.repository.setProfileName(acc.displayName)
+          }
+          _statusBanner.value = "Signed in as ${acc.email ?: acc.displayName ?: "Google Account"}"
+          onDone(true, null)
+        }
+        .onFailure { err ->
+          val msg = err.localizedMessage ?: "Google sign-in failed"
+          _statusBanner.value = msg
+          onDone(false, msg)
+        }
+    }
+  }
+
+  fun sendPhoneOtp(
+    activity: Activity,
+    phoneNumber: String,
+    isResend: Boolean = false,
+    onCodeSent: (String) -> Unit,
+    onAutoVerified: () -> Unit,
+    onError: (String) -> Unit
+  ) {
+    container.authManager.sendPhoneOtp(
+      activity = activity,
+      rawPhoneNumber = phoneNumber,
+      isResend = isResend,
+      onCodeSent = { verId ->
+        _statusBanner.value = "OTP sent to $phoneNumber"
+        onCodeSent(verId)
+      },
+      onAutoVerified = { acc ->
+        _statusBanner.value = "Phone verified: ${acc.phoneNumber ?: phoneNumber}"
+        onAutoVerified()
+      },
+      onError = { msg ->
+        _statusBanner.value = msg
+        onError(msg)
+      }
+    )
+  }
+
+  fun verifyPhoneOtp(
+    verificationId: String,
+    otpCode: String,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+  ) {
+    container.authManager.verifyPhoneOtp(
+      verificationId = verificationId,
+      otpCode = otpCode,
+      onSuccess = { acc ->
+        _statusBanner.value = "Phone OTP verified: ${acc.phoneNumber ?: ""}"
+        onSuccess()
+      },
+      onError = { msg ->
+        _statusBanner.value = msg
+        onError(msg)
+      }
+    )
+  }
+
+  fun signOutFirebase() {
+    container.authManager.signOut()
+    _statusBanner.value = "Signed out"
   }
 
   private fun executeImmediateItems(
@@ -1366,6 +1510,7 @@ class CleanerViewModel(
     _cleanupProgressPair.value = 0 to 0
     pendingAllRequestedItems = emptyList()
     _lastCleanupResult.value = result
+    container.authManager.syncCleanupSummary(result.verifiedDeletedBytes, result.deletedCount)
     val deletedKeys = result.outcomes
       .filter { it.status == DeletionStatus.DELETED }
       .map { it.item.uniqueKey }

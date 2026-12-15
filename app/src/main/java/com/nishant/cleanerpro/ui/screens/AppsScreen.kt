@@ -151,7 +151,9 @@ fun AppsScreen(
   }
 
   LaunchedEffect(Unit) {
-    onLoadApps()
+    if (state.installedApps.isEmpty() && !state.appsLoading) {
+      onLoadApps()
+    }
   }
 
   LaunchedEffect(categoryFilter) {

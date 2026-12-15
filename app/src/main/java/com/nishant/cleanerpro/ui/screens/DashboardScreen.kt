@@ -57,12 +57,15 @@ import com.nishant.cleanerpro.data.local.StorageSnapshotEntity
 import com.nishant.cleanerpro.domain.model.TreemapSegment
 import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.engine.PersonalizationMessageEngine
+import com.nishant.cleanerpro.data.remote.FirebaseAccountState
 import com.nishant.cleanerpro.ui.CleanerUiState
+import com.nishant.cleanerpro.ui.OptimizeProgressState
 import com.nishant.cleanerpro.ui.components.AnimatedStorageRing
 import com.nishant.cleanerpro.ui.components.FileThumbnailTile
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
 import com.nishant.cleanerpro.ui.components.LocalSensoryFeedback
+import com.nishant.cleanerpro.ui.components.SkeletonGlassRow
 import com.nishant.cleanerpro.ui.components.StaggeredTallyReveal
 import com.nishant.cleanerpro.ui.components.TallyCapsuleGauge
 import com.nishant.cleanerpro.ui.components.TallyRollingBytesText
@@ -71,9 +74,12 @@ import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
 @Composable
 fun DashboardScreen(
   state: CleanerUiState,
+  optimizeState: OptimizeProgressState = OptimizeProgressState(),
+  firebaseAccount: FirebaseAccountState = FirebaseAccountState(),
   isExpandedWidth: Boolean,
   onStartDeepScan: () -> Unit,
   onQuickCleanSafe: () -> Unit,
+  onRunOptimize: () -> Unit = {},
   onOpenCleanCategory: (String) -> Unit,
   onOpenFiles: () -> Unit,
   onOpenSuiteSection: (String) -> Unit,
@@ -239,7 +245,11 @@ fun DashboardScreen(
                   totalBytes = state.totalStorageBytes,
                   usedBytes = state.usedStorageBytes,
                   freeBytes = state.freeStorageBytes,
-                  reduceMotion = reduceMotion
+                  reduceMotion = reduceMotion,
+                  isOptimizing = optimizeState.isOptimizing,
+                  optimizeProgress = optimizeState.progress,
+                  optimizeStage = optimizeState.stageLabel,
+                  onOptimizeClick = onRunOptimize
                 )
                 Column(modifier = Modifier.weight(1f)) {
                   StorageNumbersSummary(state, reduceMotion = reduceMotion)
@@ -274,7 +284,11 @@ fun DashboardScreen(
                   totalBytes = state.totalStorageBytes,
                   usedBytes = state.usedStorageBytes,
                   freeBytes = state.freeStorageBytes,
-                  reduceMotion = reduceMotion
+                  reduceMotion = reduceMotion,
+                  isOptimizing = optimizeState.isOptimizing,
+                  optimizeProgress = optimizeState.progress,
+                  optimizeStage = optimizeState.stageLabel,
+                  onOptimizeClick = onRunOptimize
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 StorageNumbersSummary(state, reduceMotion = reduceMotion)

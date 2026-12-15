@@ -12,12 +12,15 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -167,11 +170,14 @@ private fun CleanerProShell(
   skipLaunchSplash: Boolean
 ) {
   val context = LocalContext.current
+  val activity = context as? Activity
   val scope = rememberCoroutineScope()
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
   val currentRoute = backStackEntry?.destination?.route ?: "home"
   val snackbarHostState = remember { SnackbarHostState() }
+  val optimizeState by viewModel.optimizeState.collectAsStateWithLifecycle()
+  val firebaseAccount by viewModel.firebaseAccount.collectAsStateWithLifecycle()
 
   var showSplash by rememberSaveable { mutableStateOf(!skipLaunchSplash) }
   var forceShowOnboarding by rememberSaveable { mutableStateOf(false) }
@@ -373,12 +379,34 @@ private fun CleanerProShell(
       OnboardingFlow(
         settings = state.settings,
         permissions = state.permissions,
+        firebaseAccount = firebaseAccount,
         reduceMotion = state.settings.reduceMotion,
         onSaveLocalAccount = viewModel::saveLocalAccount,
+        onContinueWithGoogle = {
+          if (activity != null) {
+            viewModel.signInWithGoogle(activity)
+          }
+        },
+        onSendPhoneOtp = { phone, isResend, onCodeSent, onError ->
+          if (activity != null) {
+            viewModel.sendPhoneOtp(
+              activity = activity,
+              phoneNumber = phone,
+              isResend = isResend,
+              onCodeSent = onCodeSent,
+              onAutoVerified = {},
+              onError = onError
+            )
+          } else {
+            onError("Activity unavailable for phone verification")
+          }
+        },
+        onVerifyPhoneOtp = { verId, code, onSuccess, onError ->
+          viewModel.verifyPhoneOtp(verId, code, onSuccess, onError)
+        },
+        onSignOutFirebase = viewModel::signOutFirebase,
         onRequestStorageAccess = ::requestStoragePermission,
         onRequestMediaAccess = ::requestMediaAccess,
-        onAddFolder = ::openSafeSafPicker,
-        onAddSdCard = ::openSdCardSafPicker,
         onRequestNotifications = ::requestNotificationPermission,
         onRequestUsageAccess = ::requestUsageAccess,
         onFinish = {
@@ -427,14 +455,35 @@ private fun CleanerProShell(
               NavHost(
                 navController = navController,
                 startDestination = "home",
+                enterTransition = {
+                  if (state.settings.reduceMotion) fadeIn(tween(0))
+                  else fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                    slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 24 }
+                },
+                exitTransition = {
+                  if (state.settings.reduceMotion) fadeOut(tween(0))
+                  else fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                    slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -it / 24 }
+                },
+                popEnterTransition = {
+                  if (state.settings.reduceMotion) fadeIn(tween(0))
+                  else fadeIn(tween(180, easing = FastOutSlowInEasing))
+                },
+                popExitTransition = {
+                  if (state.settings.reduceMotion) fadeOut(tween(0))
+                  else fadeOut(tween(140, easing = FastOutSlowInEasing))
+                },
                 modifier = Modifier.fillMaxSize()
               ) {
                 composable("home") {
                   DashboardScreen(
                     state = state,
+                    optimizeState = optimizeState,
+                    firebaseAccount = firebaseAccount,
                     isExpandedWidth = isExpandedWidth,
                     onStartDeepScan = { viewModel.startDeepScan(quickCleanAfter = false) },
                     onQuickCleanSafe = viewModel::quickCleanSafeNow,
+                    onRunOptimize = viewModel::runOneClickOptimize,
                     onOpenCleanCategory = { categoryKey ->
                       cleanCategoryKey = categoryKey
                       navigateTopLevel("clean")
@@ -602,9 +651,33 @@ private fun CleanerProShell(
                 composable("settings") {
                   SettingsScreen(
                     state = state,
+                    firebaseAccount = firebaseAccount,
                     isExpandedWidth = isExpandedWidth,
                     onSaveLocalAccount = viewModel::saveLocalAccount,
                     onClearLocalAccount = viewModel::clearLocalAccount,
+                    onContinueWithGoogle = {
+                      if (activity != null) {
+                        viewModel.signInWithGoogle(activity)
+                      }
+                    },
+                    onSendPhoneOtp = { phone, isResend, onCodeSent, onError ->
+                      if (activity != null) {
+                        viewModel.sendPhoneOtp(
+                          activity = activity,
+                          phoneNumber = phone,
+                          isResend = isResend,
+                          onCodeSent = onCodeSent,
+                          onAutoVerified = {},
+                          onError = onError
+                        )
+                      } else {
+                        onError("Activity unavailable for phone verification")
+                      }
+                    },
+                    onVerifyPhoneOtp = { verId, code, onSuccess, onError ->
+                      viewModel.verifyPhoneOtp(verId, code, onSuccess, onError)
+                    },
+                    onSignOutFirebase = viewModel::signOutFirebase,
                     onSetThemeMode = viewModel::setThemeMode,
                     onSetHapticsEnabled = viewModel::setHapticsEnabled,
                     onSetHapticStrength = viewModel::setHapticStrength,

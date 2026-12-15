@@ -79,6 +79,7 @@ import com.nishant.cleanerpro.ui.FileManagerPaneState
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
 import com.nishant.cleanerpro.ui.components.LocalSensoryFeedback
+import com.nishant.cleanerpro.ui.components.SkeletonGlassRow
 import com.nishant.cleanerpro.ui.components.TallyFilterChip
 import com.nishant.cleanerpro.ui.components.TallySpringIconButton
 import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
@@ -865,7 +866,14 @@ private fun FileBrowserPaneView(
       ) {
         Text(text = pane.errorMessage, style = MaterialTheme.typography.bodySmall, color = glass.warningAmber)
       }
-    } else if (filtered.isEmpty() && !pane.loading) {
+    } else if (pane.loading && filtered.isEmpty()) {
+      LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxSize()
+      ) {
+        items(6) { SkeletonGlassRow() }
+      }
+    } else if (filtered.isEmpty()) {
       Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(
           text = "This folder is empty",

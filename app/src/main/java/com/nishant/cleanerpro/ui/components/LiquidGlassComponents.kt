@@ -82,6 +82,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -562,15 +563,30 @@ fun AnimatedStorageRing(
   usedBytes: Long,
   freeBytes: Long,
   reduceMotion: Boolean = false,
+  isOptimizing: Boolean = false,
+  optimizeProgress: Float = 0f,
+  optimizeStage: String = "",
+  onOptimizeClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
   val usedFraction = if (totalBytes > 0L) (usedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 
   val animatedSweep by animateFloatAsState(
-    targetValue = usedFraction * 360f,
+    targetValue = if (isOptimizing) (optimizeProgress.coerceIn(0.05f, 1f) * 360f) else (usedFraction * 360f),
     animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.84f, stiffness = 220f),
     label = "luma_ring_sweep"
+  )
+
+  val infinite = rememberInfiniteTransition(label = "optimize_ring_spin")
+  val spinAngle by infinite.animateFloat(
+    initialValue = 0f,
+    targetValue = 360f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 1200, easing = LinearEasing),
+      repeatMode = RepeatMode.Restart
+    ),
+    label = "optimize_spin_angle"
   )
 
   val trackColor = glass.hairline
@@ -579,55 +595,101 @@ fun AnimatedStorageRing(
   val sky = glass.accentSky
   val coral = glass.accentCoral
 
-  Box(
-    modifier = modifier.size(188.dp),
-    contentAlignment = Alignment.Center
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    modifier = modifier
   ) {
-    Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-      val strokeWidth = 15.dp.toPx()
-      val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
-      val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
+    Box(
+      modifier = Modifier.size(192.dp),
+      contentAlignment = Alignment.Center
+    ) {
+      Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+        val strokeWidth = 15.dp.toPx()
+        val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+        val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
 
-      drawArc(
-        color = trackColor,
-        startAngle = 0f,
-        sweepAngle = 360f,
-        useCenter = false,
-        topLeft = topLeft,
-        size = arcSize,
-        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-      )
-
-      if (animatedSweep > 0f) {
         drawArc(
-          brush = Brush.sweepGradient(
-            colors = if (usedFraction >= 0.80f) {
-              listOf(coral, glass.warningAmber, blue, coral)
-            } else {
-              listOf(blue, sky, mint, blue)
-            }
-          ),
-          startAngle = -90f,
-          sweepAngle = animatedSweep,
+          color = trackColor,
+          startAngle = 0f,
+          sweepAngle = 360f,
           useCenter = false,
           topLeft = topLeft,
           size = arcSize,
           style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
         )
+
+        if (isOptimizing) {
+          drawArc(
+            brush = Brush.sweepGradient(listOf(mint, sky, blue, mint)),
+            startAngle = -90f + (if (reduceMotion) 0f else spinAngle),
+            sweepAngle = animatedSweep.coerceAtLeast(45f),
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+          )
+        } else if (animatedSweep > 0f) {
+          drawArc(
+            brush = Brush.sweepGradient(
+              colors = if (usedFraction >= 0.80f) {
+                listOf(coral, glass.warningAmber, blue, coral)
+              } else {
+                listOf(blue, sky, mint, blue)
+              }
+            ),
+            startAngle = -90f,
+            sweepAngle = animatedSweep,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+          )
+        }
+      }
+
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.padding(horizontal = 20.dp)
+      ) {
+        if (isOptimizing) {
+          Text(
+            text = "${(optimizeProgress * 100).toInt()}%",
+            style = MaterialTheme.typography.headlineMedium,
+            color = glass.accentMint,
+            fontWeight = FontWeight.ExtraBold
+          )
+          Text(
+            text = optimizeStage.ifBlank { "Optimizing…" },
+            style = MaterialTheme.typography.labelSmall,
+            color = glass.textSecondary,
+            maxLines = 1
+          )
+        } else {
+          Text(
+            text = FormatUtils.formatStorageBytes(freeBytes),
+            style = MaterialTheme.typography.headlineMedium,
+            color = glass.textPrimary,
+            fontWeight = FontWeight.ExtraBold
+          )
+          Text(
+            text = "free space",
+            style = MaterialTheme.typography.bodySmall,
+            color = glass.textSecondary
+          )
+        }
       }
     }
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      Text(
-        text = FormatUtils.formatStorageBytes(freeBytes),
-        style = MaterialTheme.typography.headlineMedium,
-        color = glass.textPrimary,
-        fontWeight = FontWeight.ExtraBold
-      )
-      Text(
-        text = "free space",
-        style = MaterialTheme.typography.bodySmall,
-        color = glass.textSecondary
+    if (onOptimizeClick != null) {
+      Spacer(modifier = Modifier.height(6.dp))
+      GlassActionButton(
+        text = if (isOptimizing) "Optimizing…" else "Optimize",
+        icon = Icons.Rounded.AutoAwesome,
+        compact = true,
+        enabled = !isOptimizing,
+        reduceMotion = reduceMotion,
+        onClick = onOptimizeClick,
+        modifier = Modifier.testTag("ring_optimize_button")
       )
     }
   }

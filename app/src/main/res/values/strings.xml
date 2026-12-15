@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Cleaner Pro</string>
+    <string name="default_web_client_id" translatable="false">366953230517-1f6hsb9gfj5dv5hfu9r1p4ch38qgqccc.apps.googleusercontent.com</string>
     <string name="cd_app_icon">Cleaner Pro icon</string>
     <string name="cd_deep_scan">Start deep storage scan</string>
     <string name="cd_cancel_scan">Cancel active scan</string>

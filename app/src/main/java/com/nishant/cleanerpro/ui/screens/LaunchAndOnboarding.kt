@@ -92,9 +92,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishant.cleanerpro.data.local.CleanerSettings
+import com.nishant.cleanerpro.data.remote.FirebaseAccountState
 import com.nishant.cleanerpro.domain.model.GreetingStyle
 import com.nishant.cleanerpro.domain.model.PermissionSnapshot
 import com.nishant.cleanerpro.engine.PersonalizationMessageEngine
+import com.nishant.cleanerpro.ui.components.FirebaseAuthCard
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
 import com.nishant.cleanerpro.ui.components.LocalSensoryFeedback
@@ -897,12 +899,15 @@ private fun TactileHero3DButton(
 fun OnboardingFlow(
   settings: CleanerSettings,
   permissions: PermissionSnapshot,
+  firebaseAccount: FirebaseAccountState = FirebaseAccountState(),
   reduceMotion: Boolean,
   onSaveLocalAccount: (name: String, deviceLabel: String, avatarId: Int, goalFreeGb: Int) -> Unit,
+  onContinueWithGoogle: () -> Unit = {},
+  onSendPhoneOtp: (phone: String, isResend: Boolean, onCodeSent: (String) -> Unit, onError: (String) -> Unit) -> Unit = { _, _, _, _ -> },
+  onVerifyPhoneOtp: (verificationId: String, code: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit = { _, _, _, _ -> },
+  onSignOutFirebase: () -> Unit = {},
   onRequestStorageAccess: () -> Unit,
   onRequestMediaAccess: () -> Unit,
-  onAddFolder: () -> Unit,
-  onAddSdCard: () -> Unit,
   onRequestNotifications: () -> Unit,
   onRequestUsageAccess: () -> Unit,
   onFinish: () -> Unit
@@ -978,14 +983,19 @@ fun OnboardingFlow(
             avatarId = draftAvatarId,
             onAvatarChange = { draftAvatarId = it },
             goalGb = draftGoalGb,
-            onGoalChange = { draftGoalGb = it }
+            onGoalChange = { draftGoalGb = it },
+            firebaseAccount = firebaseAccount,
+            hapticsEnabled = settings.hapticsEnabled,
+            reduceMotion = reduceMotion,
+            onContinueWithGoogle = onContinueWithGoogle,
+            onSendPhoneOtp = onSendPhoneOtp,
+            onVerifyPhoneOtp = onVerifyPhoneOtp,
+            onSignOutFirebase = onSignOutFirebase
           )
           else -> OnboardingPermissionsPanel(
             permissions = permissions,
             onRequestStorageAccess = onRequestStorageAccess,
             onRequestMediaAccess = onRequestMediaAccess,
-            onAddFolder = onAddFolder,
-            onAddSdCard = onAddSdCard,
             onRequestNotifications = onRequestNotifications,
             onRequestUsageAccess = onRequestUsageAccess
           )
@@ -1021,17 +1031,19 @@ fun OnboardingFlow(
 private fun OnboardingWelcomePanel() {
   val glass = LocalGlassTokens.current
   Column(
-    modifier = Modifier.fillMaxSize(),
+    modifier = Modifier
+      .fillMaxSize()
+      .verticalScroll(rememberScrollState()),
     verticalArrangement = Arrangement.Center,
     horizontalAlignment = Alignment.CenterHorizontally
   ) {
     Box(
       modifier = Modifier
-        .size(120.dp)
+        .size(108.dp)
         .clip(CircleShape)
         .background(
           Brush.linearGradient(
-            listOf(glass.accentMint.copy(alpha = 0.28f), glass.accentSky.copy(alpha = 0.28f), glass.accentLavender.copy(alpha = 0.28f))
+            listOf(glass.accentMint.copy(alpha = 0.28f), glass.accentSky.copy(alpha = 0.28f), glass.accentBlue.copy(alpha = 0.22f))
           )
         ),
       contentAlignment = Alignment.Center
@@ -1040,23 +1052,41 @@ private fun OnboardingWelcomePanel() {
         imageVector = Icons.Rounded.AutoAwesome,
         contentDescription = null,
         tint = glass.accentBlue,
-        modifier = Modifier.size(54.dp)
+        modifier = Modifier.size(48.dp)
       )
     }
-    Spacer(modifier = Modifier.height(28.dp))
+    Spacer(modifier = Modifier.height(22.dp))
     Text(
       text = "Make room for\nwhat matters.",
       style = MaterialTheme.typography.headlineMedium,
       color = glass.textPrimary,
+      fontWeight = FontWeight.ExtraBold,
       textAlign = TextAlign.Center
     )
-    Spacer(modifier = Modifier.height(12.dp))
+    Spacer(modifier = Modifier.height(10.dp))
     Text(
-      text = "Find hidden temp cache, blank files, old screenshots, duplicates, and large files in a few calm taps.",
-      style = MaterialTheme.typography.bodyLarge,
+      text = "Fast, safe cleanup built for real Android storage — clear hidden caches without ever risking your personal files.",
+      style = MaterialTheme.typography.bodyMedium,
       color = glass.textSecondary,
       textAlign = TextAlign.Center
     )
+    Spacer(modifier = Modifier.height(20.dp))
+    GlassCard(elevated = true, cornerRadius = 22.dp, modifier = Modifier.fillMaxWidth()) {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = glass.accentMint, modifier = Modifier.size(20.dp))
+          Text("1-Tap Optimize safely clears app & temp caches", style = MaterialTheme.typography.bodySmall, color = glass.textPrimary)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = glass.accentBlue, modifier = Modifier.size(20.dp))
+          Text("Deep scan for duplicates, large files & unused APKs", style = MaterialTheme.typography.bodySmall, color = glass.textPrimary)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = glass.accentMint, modifier = Modifier.size(20.dp))
+          Text("Personal photos, videos & documents stay protected", style = MaterialTheme.typography.bodySmall, color = glass.textPrimary)
+        }
+      }
+    }
   }
 }
 
@@ -1096,15 +1126,15 @@ private fun OnboardingPrivacyPanel() {
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-          text = "File scanning & cleaning run directly on your device. Real storage numbers only, zero tracking, and no Gmail login needed.",
+          text = "File scanning & cleaning run on your device with real storage stats. Sign in with Gmail or verify your phone via OTP if you want cloud profile sync.",
           style = MaterialTheme.typography.bodyMedium,
           color = glass.textSecondary,
           textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          ProofPill("On-device")
-          ProofPill("No Gmail needed")
+          ProofPill("On-device scan")
+          ProofPill("Gmail & OTP")
           ProofPill("Real numbers")
         }
       }
@@ -1121,7 +1151,14 @@ private fun OnboardingLocalAccountPanel(
   avatarId: Int,
   onAvatarChange: (Int) -> Unit,
   goalGb: Int,
-  onGoalChange: (Int) -> Unit
+  onGoalChange: (Int) -> Unit,
+  firebaseAccount: FirebaseAccountState,
+  hapticsEnabled: Boolean,
+  reduceMotion: Boolean,
+  onContinueWithGoogle: () -> Unit,
+  onSendPhoneOtp: (phone: String, isResend: Boolean, onCodeSent: (String) -> Unit, onError: (String) -> Unit) -> Unit,
+  onVerifyPhoneOtp: (verificationId: String, code: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+  onSignOutFirebase: () -> Unit
 ) {
   val glass = LocalGlassTokens.current
   val sensory = LocalSensoryFeedback.current
@@ -1143,7 +1180,7 @@ private fun OnboardingLocalAccountPanel(
           color = glass.textPrimary
         )
         Text(
-          text = "Saved locally on this phone — no Gmail or password required.",
+          text = "Connect Gmail or verify Phone OTP, or continue locally.",
           style = MaterialTheme.typography.bodySmall,
           color = glass.accentMint,
           fontWeight = FontWeight.SemiBold
@@ -1151,7 +1188,19 @@ private fun OnboardingLocalAccountPanel(
       }
     }
 
-    Spacer(modifier = Modifier.height(18.dp))
+    Spacer(modifier = Modifier.height(14.dp))
+
+    FirebaseAuthCard(
+      account = firebaseAccount,
+      hapticsEnabled = hapticsEnabled,
+      reduceMotion = reduceMotion,
+      onContinueWithGoogle = onContinueWithGoogle,
+      onSendPhoneOtp = onSendPhoneOtp,
+      onVerifyPhoneOtp = onVerifyPhoneOtp,
+      onSignOut = onSignOutFirebase
+    )
+
+    Spacer(modifier = Modifier.height(14.dp))
 
     OutlinedTextField(
       value = name,
@@ -1244,13 +1293,10 @@ private fun OnboardingPermissionsPanel(
   permissions: PermissionSnapshot,
   onRequestStorageAccess: () -> Unit,
   onRequestMediaAccess: () -> Unit,
-  onAddFolder: () -> Unit,
-  onAddSdCard: () -> Unit,
   onRequestNotifications: () -> Unit,
   onRequestUsageAccess: () -> Unit
 ) {
   val glass = LocalGlassTokens.current
-  val sensory = LocalSensoryFeedback.current
   val storageGranted = if (permissions.isAllFilesAccessSupported) {
     permissions.isAllFilesAccessGranted
   } else {
@@ -1270,7 +1316,7 @@ private fun OnboardingPermissionsPanel(
     )
     Spacer(modifier = Modifier.height(6.dp))
     Text(
-      text = "Enable Deep Storage Access in Android Settings so Cleaner Pro scans internal folders automatically—without the Android folder picker restriction.",
+      text = "Enable Deep Storage Access in Android Settings so Cleaner Pro scans your entire phone automatically with one tap.",
       style = MaterialTheme.typography.bodyMedium,
       color = glass.textSecondary
     )
@@ -1302,31 +1348,6 @@ private fun OnboardingPermissionsPanel(
         onClick = onRequestMediaAccess
       )
       Spacer(modifier = Modifier.height(10.dp))
-    }
-
-    PermissionQuickRow(
-      title = "Add Subfolder or SD Card",
-      subtitle = if (permissions.grantedSafTrees.isEmpty()) {
-        "Optional: pick Documents or SD Card (Android blocks Internal Root / Android/data)"
-      } else {
-        "${permissions.grantedSafTrees.size} folder(s) ready"
-      },
-      granted = permissions.grantedSafTrees.isNotEmpty(),
-      icon = Icons.Outlined.CreateNewFolder,
-      onClick = onAddFolder
-    )
-    Spacer(modifier = Modifier.height(8.dp))
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.End
-    ) {
-      TextButton(onClick = {
-        sensory?.tap()
-        onAddSdCard()
-      }) {
-        Text("Pick Removable SD Card", color = glass.accentBlue)
-      }
     }
 
     if (permissions.isNotificationPermissionRequired) {

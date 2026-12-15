@@ -4,6 +4,7 @@ import android.app.Application
 import com.nishant.cleanerpro.data.local.CleanerDatabase
 import com.nishant.cleanerpro.data.local.CleanerPreferences
 import com.nishant.cleanerpro.data.local.CleanerRepository
+import com.nishant.cleanerpro.data.remote.FirebaseAuthManager
 import com.nishant.cleanerpro.engine.ApkInspector
 import com.nishant.cleanerpro.engine.AppAnalyzerEngine
 import com.nishant.cleanerpro.engine.CleanupExecutor
@@ -45,6 +46,7 @@ class AppContainer(application: Application) {
   val apkInspector = ApkInspector(application)
   val appAnalyzerEngine = AppAnalyzerEngine(application, permissionChecker)
   val cleanupExecutor = CleanupExecutor(application, volumeInspector, repository)
+  val authManager = FirebaseAuthManager(application)
 }
 
 class CleanerProApplication : Application() {

@@ -53,12 +53,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nishant.cleanerpro.data.local.AppThemeMode
+import com.nishant.cleanerpro.data.remote.FirebaseAccountState
 import com.nishant.cleanerpro.domain.model.GreetingStyle
 import com.nishant.cleanerpro.domain.model.HapticStrength
 import com.nishant.cleanerpro.domain.model.SoundTheme
 import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.engine.ReminderScheduleCalculator
 import com.nishant.cleanerpro.ui.CleanerUiState
+import com.nishant.cleanerpro.ui.components.FirebaseAuthCard
 import com.nishant.cleanerpro.ui.components.GlassActionButton
 import com.nishant.cleanerpro.ui.components.GlassCard
 import com.nishant.cleanerpro.ui.components.LocalSensoryFeedback
@@ -69,9 +71,14 @@ import com.nishant.cleanerpro.ui.theme.LocalGlassTokens
 @Composable
 fun SettingsScreen(
   state: CleanerUiState,
+  firebaseAccount: FirebaseAccountState = FirebaseAccountState(),
   isExpandedWidth: Boolean,
   onSaveLocalAccount: (name: String, deviceLabel: String, avatarId: Int, goalFreeGb: Int) -> Unit,
   onClearLocalAccount: () -> Unit,
+  onContinueWithGoogle: () -> Unit = {},
+  onSendPhoneOtp: (phone: String, isResend: Boolean, onCodeSent: (String) -> Unit, onError: (String) -> Unit) -> Unit = { _, _, _, _ -> },
+  onVerifyPhoneOtp: (verificationId: String, code: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit = { _, _, _, _ -> },
+  onSignOutFirebase: () -> Unit = {},
   onSetThemeMode: (AppThemeMode) -> Unit,
   onSetHapticsEnabled: (Boolean) -> Unit,
   onSetHapticStrength: (HapticStrength) -> Unit,
@@ -126,10 +133,46 @@ fun SettingsScreen(
           color = glass.textPrimary
         )
         Text(
-          text = "Local account, theme, sensory audio & haptics, reminders & diagnostics",
+          text = "Account, Gmail & Phone OTP verification, Quick Start Guide, cleaner rules & permissions",
           style = MaterialTheme.typography.bodyMedium,
           color = glass.textSecondary
         )
+      }
+
+      // Firebase Gmail & Phone OTP Verification Card
+      item {
+        FirebaseAuthCard(
+          account = firebaseAccount,
+          hapticsEnabled = haptics,
+          reduceMotion = reduceMotion,
+          onContinueWithGoogle = onContinueWithGoogle,
+          onSendPhoneOtp = onSendPhoneOtp,
+          onVerifyPhoneOtp = onVerifyPhoneOtp,
+          onSignOut = onSignOutFirebase
+        )
+      }
+
+      // Quick Start Guide Card
+      item {
+        GlassCard(
+          elevated = true,
+          hapticsEnabled = haptics,
+          reduceMotion = reduceMotion,
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = glass.accentBlue)
+            Text(text = "Quick Start Guide", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+          }
+          Spacer(modifier = Modifier.height(8.dp))
+          Text("1. Grant Deep Storage & App Size Access below so Cleaner Pro scans your entire phone.", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+          Spacer(modifier = Modifier.height(4.dp))
+          Text("2. Tap Optimize inside the Home storage ring for 1-click safe cache cleanup (personal files stay untouched).", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+          Spacer(modifier = Modifier.height(4.dp))
+          Text("3. Use Clean to review Duplicates, Large Files, Screenshots, or restore from Recycle Bin.", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+          Spacer(modifier = Modifier.height(4.dp))
+          Text("4. Open Apps to deep-scan system/user apps, clear caches, or remove leftover APKs.", style = MaterialTheme.typography.bodySmall, color = glass.textSecondary)
+        }
       }
 
       // Local Account Setup Card (No Gmail / No email required)
@@ -253,7 +296,7 @@ fun SettingsScreen(
         }
       }
 
-      // Sensory Audio & Gentle Touch Haptics
+      // Cleaner Feedback & Protection
       item {
         GlassCard(
           hapticsEnabled = haptics,
@@ -262,81 +305,22 @@ fun SettingsScreen(
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = glass.accentSky)
-            Text(text = "Sound & Touch Haptics", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+            Text(text = "Cleaner Controls & Protection", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
           }
-          Spacer(modifier = Modifier.height(4.dp))
-          Text(
-            text = "Tactile click vibrations across every button, tab & tile, paired with synthesized UI sound effects.",
-            style = MaterialTheme.typography.bodySmall,
-            color = glass.textSecondary
-          )
-          Spacer(modifier = Modifier.height(8.dp))
-
+          Spacer(modifier = Modifier.height(6.dp))
           SettingSwitchRow(
-            label = "Gentle touch vibrations on every click",
+            label = "Touch haptics on actions",
             checked = state.settings.hapticsEnabled,
             onCheckedChange = { checked ->
               sensory?.toggle(checked)
               onSetHapticsEnabled(checked)
             }
           )
-          if (state.settings.hapticsEnabled) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-              text = "Vibration Strength",
-              style = MaterialTheme.typography.labelMedium,
-              color = glass.textSecondary
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              items(HapticStrength.entries) { strength ->
-                TallyFilterChip(
-                  selected = state.settings.hapticStrength == strength,
-                  label = strength.label,
-                  reduceMotion = reduceMotion,
-                  onClick = { onSetHapticStrength(strength) }
-                )
-              }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-          }
-
           SettingSwitchRow(
-            label = "Dynamic UI sounds & cleanup chime",
-            checked = state.settings.soundEffectsEnabled,
-            onCheckedChange = { checked ->
-              sensory?.toggle(checked)
-              onSetSoundEffectsEnabled(checked)
-            }
+            label = "Protect personal photos, videos & documents during 1-tap Optimize",
+            checked = true,
+            onCheckedChange = {}
           )
-          if (state.settings.soundEffectsEnabled) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-              text = "Sound Palette (${state.settings.soundTheme.description})",
-              style = MaterialTheme.typography.labelMedium,
-              color = glass.textSecondary
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              items(SoundTheme.entries) { theme ->
-                TallyFilterChip(
-                  selected = state.settings.soundTheme == theme,
-                  label = theme.label,
-                  reduceMotion = reduceMotion,
-                  onClick = { onSetSoundTheme(theme) }
-                )
-              }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            GlassActionButton(
-              text = "Preview Chime & Vibration",
-              isPrimary = false,
-              hapticsEnabled = haptics,
-              reduceMotion = reduceMotion,
-              onClick = { sensory?.cleanupSuccess() },
-              modifier = Modifier.fillMaxWidth()
-            )
-          }
         }
       }
 
@@ -542,35 +526,6 @@ fun SettingsScreen(
               }
             )
           }
-
-          Spacer(modifier = Modifier.height(10.dp))
-          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassActionButton(
-              text = "Add Subfolder",
-              icon = Icons.Outlined.CreateNewFolder,
-              isPrimary = false,
-              compact = true,
-              hapticsEnabled = haptics,
-              reduceMotion = reduceMotion,
-              onClick = onAddSafFolder,
-              modifier = Modifier.weight(1f).testTag("add_saf_folder_button")
-            )
-            GlassActionButton(
-              text = "Pick SD Card",
-              isPrimary = false,
-              compact = true,
-              hapticsEnabled = haptics,
-              reduceMotion = reduceMotion,
-              onClick = onAddSdCard,
-              modifier = Modifier.weight(1f)
-            )
-          }
-          Spacer(modifier = Modifier.height(6.dp))
-          Text(
-            text = "Android 11–16 blocks picking the Internal Root, Downloads, or Android/data folders. Enable Deep Storage Access above for full internal scanning.",
-            style = MaterialTheme.typography.bodySmall,
-            color = glass.textTertiary
-          )
 
           if (state.permissions.accessibleLocations.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))

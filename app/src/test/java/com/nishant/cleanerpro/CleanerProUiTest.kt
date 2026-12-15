@@ -21,9 +21,12 @@ class CleanerProUiTest {
 
   @Test
   fun `hero splash transitions to landing, skips onboarding, and navigates across all 5 tabs`() {
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("hero_splash_skip").performClick()
-    composeRule.waitForIdle()
+    composeRule.waitUntil(timeoutMillis = 10_000L) {
+      runCatching {
+        composeRule.onNodeWithTag("start_cleaning_button").assertIsDisplayed()
+        true
+      }.getOrDefault(false)
+    }
 
     composeRule.onNodeWithTag("start_cleaning_button").assertIsDisplayed().performClick()
     composeRule.waitForIdle()
@@ -43,7 +46,7 @@ class CleanerProUiTest {
 
     composeRule.onNodeWithTag("nav_apps").performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithText("Device Suite").assertIsDisplayed()
+    composeRule.onNodeWithText("Apps & Cache").assertIsDisplayed()
 
     composeRule.onNodeWithTag("nav_settings").performClick()
     composeRule.waitForIdle()

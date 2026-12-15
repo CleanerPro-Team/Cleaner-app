@@ -797,10 +797,32 @@ class CleanerViewModel(
     }
   }
 
+  fun restoreTrashItems(items: List<RecycleBinEntity>) {
+    if (items.isEmpty()) return
+    viewModelScope.launch {
+      var restored = 0
+      for (item in items) {
+        if (container.fileManager.restoreFromRecycleBin(item).isSuccess) restored++
+      }
+      refreshFileManagerPanes()
+      _statusBanner.value = "Restored $restored item(s) from Recycle Bin"
+    }
+  }
+
   fun purgeTrashItem(item: RecycleBinEntity) {
     viewModelScope.launch {
       container.fileManager.permanentlyDeleteFromRecycleBin(item)
       _statusBanner.value = "Permanently removed ${item.originalName}"
+    }
+  }
+
+  fun purgeTrashItems(items: List<RecycleBinEntity>) {
+    if (items.isEmpty()) return
+    viewModelScope.launch {
+      for (item in items) {
+        container.fileManager.permanentlyDeleteFromRecycleBin(item)
+      }
+      _statusBanner.value = "Permanently deleted ${items.size} item(s) from Recycle Bin"
     }
   }
 
@@ -875,6 +897,15 @@ class CleanerViewModel(
   fun clearPaneSelection(isSecondary: Boolean) {
     val flow = if (isSecondary) _secondaryPane else _primaryPane
     flow.update { it.copy(selectedKeys = emptySet()) }
+  }
+
+  fun selectAllPaneEntries(isSecondary: Boolean, keys: List<String>) {
+    val flow = if (isSecondary) _secondaryPane else _primaryPane
+    flow.update { state ->
+      val keySet = keys.toSet()
+      val allSelected = keySet.isNotEmpty() && keySet.all { it in state.selectedKeys }
+      state.copy(selectedKeys = if (allSelected) state.selectedKeys - keySet else state.selectedKeys + keySet)
+    }
   }
 
   fun createFolderInPane(isSecondary: Boolean, folderName: String) {
@@ -953,6 +984,47 @@ class CleanerViewModel(
           _statusBanner.value = "Moved $count item(s) to Recycle Bin"
         }
         .onFailure { _statusBanner.value = it.localizedMessage ?: "Move to trash failed" }
+    }
+  }
+
+  fun deletePaneSelectedPermanently(isSecondary: Boolean) {
+    val pane = (if (isSecondary) _secondaryPane else _primaryPane).value
+    val entries = pane.entries.filter { it.key in pane.selectedKeys }
+    if (entries.isEmpty()) return
+    viewModelScope.launch {
+      container.fileManager.deletePermanently(entries)
+        .onSuccess { count ->
+          if (pane.activeSafUri != null) loadPaneSafTree(isSecondary, pane.activeSafUri, pane.currentPath)
+          else loadPanePath(isSecondary, pane.currentPath)
+          _statusBanner.value = "Permanently deleted $count item(s)"
+        }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "Permanent delete failed" }
+    }
+  }
+
+  fun moveSinglePaneEntryToTrash(isSecondary: Boolean, entry: FileBrowserEntry) {
+    val pane = (if (isSecondary) _secondaryPane else _primaryPane).value
+    viewModelScope.launch {
+      container.fileManager.moveToRecycleBin(listOf(entry))
+        .onSuccess {
+          if (pane.activeSafUri != null) loadPaneSafTree(isSecondary, pane.activeSafUri, pane.currentPath)
+          else loadPanePath(isSecondary, pane.currentPath)
+          _statusBanner.value = "Moved ${entry.name} to Recycle Bin"
+        }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "Move to trash failed" }
+    }
+  }
+
+  fun deleteSinglePaneEntryPermanently(isSecondary: Boolean, entry: FileBrowserEntry) {
+    val pane = (if (isSecondary) _secondaryPane else _primaryPane).value
+    viewModelScope.launch {
+      container.fileManager.deletePermanently(listOf(entry))
+        .onSuccess {
+          if (pane.activeSafUri != null) loadPaneSafTree(isSecondary, pane.activeSafUri, pane.currentPath)
+          else loadPanePath(isSecondary, pane.currentPath)
+          _statusBanner.value = "Permanently deleted ${entry.name}"
+        }
+        .onFailure { _statusBanner.value = it.localizedMessage ?: "Permanent delete failed" }
     }
   }
 
@@ -1051,10 +1123,31 @@ class CleanerViewModel(
     }
   }
 
+  fun restoreVaultItems(items: List<VaultItemEntity>) {
+    if (items.isEmpty()) return
+    viewModelScope.launch {
+      var restored = 0
+      for (item in items) {
+        if (container.privacyVault.restoreVaultItemToStorage(item).isSuccess) restored++
+      }
+      _statusBanner.value = "Decrypted & restored $restored item(s)"
+    }
+  }
+
   fun deleteVaultItem(item: VaultItemEntity) {
     viewModelScope.launch {
       container.privacyVault.deleteVaultItemPermanently(item)
       _statusBanner.value = "Removed ${item.originalName} from Vault"
+    }
+  }
+
+  fun deleteVaultItems(items: List<VaultItemEntity>) {
+    if (items.isEmpty()) return
+    viewModelScope.launch {
+      for (item in items) {
+        container.privacyVault.deleteVaultItemPermanently(item)
+      }
+      _statusBanner.value = "Permanently deleted ${items.size} item(s) from Vault"
     }
   }
 
@@ -1115,6 +1208,33 @@ class CleanerViewModel(
     }
   }
 
+  fun clearSelectedAppCaches(
+    apps: List<InstalledAppInfo>,
+    onGuideSystemCache: (List<String>) -> Unit
+  ) {
+    if (apps.isEmpty()) return
+    viewModelScope.launch {
+      val (clearedCount, reclaimedBytes) = container.appAnalyzerEngine.clearAccessibleAppCaches(apps)
+      val showSystem = container.repository.settings.first().showSystemApps
+      _installedApps.value = container.appAnalyzerEngine.loadLaunchableApps(showSystem)
+      val remainingSystemCachePackages = apps
+        .filter { (it.cacheBytes ?: 0L) > 0L && it.packageName != appContext.packageName }
+        .map { it.packageName }
+
+      if (reclaimedBytes > 0L && remainingSystemCachePackages.isEmpty()) {
+        _statusBanner.value = "Permanently cleared ${FormatUtils.formatBytes(reclaimedBytes)} cache across $clearedCount app(s)"
+      } else if (reclaimedBytes > 0L) {
+        _statusBanner.value = "Cleared ${FormatUtils.formatBytes(reclaimedBytes)} accessible cache; opening system cache for ${remainingSystemCachePackages.size} app(s)"
+        onGuideSystemCache(remainingSystemCachePackages)
+      } else if (remainingSystemCachePackages.isNotEmpty()) {
+        _statusBanner.value = "Android protects other apps' internal cache — tap Clear Cache in App Info"
+        onGuideSystemCache(remainingSystemCachePackages)
+      } else {
+        _statusBanner.value = "Selected apps have no removable cache"
+      }
+    }
+  }
+
   // --- Selection & Cleanup ---
 
   fun toggleSelection(uniqueKey: String) {
@@ -1131,6 +1251,14 @@ class CleanerViewModel(
     }
     val keys = safeSelectable.map { it.uniqueKey }.toSet()
     _selectedKeys.update { it + keys }
+  }
+
+  fun toggleSelectAllItems(items: List<IndexedFileItem>) {
+    if (items.isEmpty()) return
+    val targetKeys = items.map { it.uniqueKey }.toSet()
+    _selectedKeys.update { current ->
+      if (targetKeys.all { it in current }) current - targetKeys else current + targetKeys
+    }
   }
 
   fun selectSafeCandidates() {

@@ -305,6 +305,28 @@ class FileManagerEngine(
       repository.deleteRecycleBinById(item.id)
     }
 
+  suspend fun deletePermanently(entries: List<FileBrowserEntry>): Result<Int> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        var count = 0
+        for (entry in entries) {
+          val deleted = if (entry.isSafEntry && entry.contentUri != null) {
+            runCatching {
+              DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(entry.contentUri))
+            }.getOrDefault(false)
+          } else {
+            val file = File(entry.fullPathOrUri)
+            if (file.isDirectory) file.deleteRecursively() else file.delete()
+          }
+          if (deleted) count++
+        }
+        if (count == 0 && entries.isNotEmpty()) {
+          error("Could not permanently delete selected items (read-only or protected)")
+        }
+        count
+      }
+    }
+
   suspend fun emptyRecycleBin(): Int = withContext(Dispatchers.IO) {
     val all = repository.getRecycleBinSnapshot()
     var count = 0
@@ -427,6 +449,28 @@ class FileManagerEngine(
       Intent(Intent.ACTION_SEND).apply {
         type = entry.mimeType ?: "*/*"
         putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+    }.getOrNull()
+  }
+
+  fun buildShareMultipleIntent(entries: List<FileBrowserEntry>): Intent? {
+    val fileEntries = entries.filter { !it.isDirectory }
+    if (fileEntries.isEmpty()) return null
+    if (fileEntries.size == 1) return buildShareIntent(fileEntries.first())
+    return runCatching {
+      val uris = ArrayList<Uri>(fileEntries.size)
+      for (entry in fileEntries) {
+        val uri = if (!entry.contentUri.isNullOrBlank()) {
+          Uri.parse(entry.contentUri)
+        } else {
+          FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(entry.fullPathOrUri))
+        }
+        uris.add(uri)
+      }
+      Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+        type = "*/*"
+        putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
     }.getOrNull()

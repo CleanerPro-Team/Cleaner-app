@@ -37,6 +37,11 @@
     <!-- Official system uninstall confirmation dialog support -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
+    <!-- Full package visibility for deep App, System App, Cache & Broken App scanner -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
     <!-- Least-privilege package visibility for launchable apps in App Analyzer -->
     <queries>
         <intent>

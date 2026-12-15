@@ -46,11 +46,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.Folder
@@ -132,7 +134,7 @@ private val TopDestinations = listOf(
   NavDestination("home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
   NavDestination("clean", "Clean", Icons.Filled.CleaningServices, Icons.Outlined.CleaningServices),
   NavDestination("files", "Files", Icons.Filled.Folder, Icons.Outlined.Folder),
-  NavDestination("apps", "Suite", Icons.Filled.DashboardCustomize, Icons.Outlined.DashboardCustomize),
+  NavDestination("apps", "Apps", Icons.Filled.Apps, Icons.Outlined.Apps),
   NavDestination("settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 )
 
@@ -172,7 +174,6 @@ private fun CleanerProShell(
   val snackbarHostState = remember { SnackbarHostState() }
 
   var showSplash by rememberSaveable { mutableStateOf(!skipLaunchSplash) }
-  var replaySplashRequested by rememberSaveable { mutableStateOf(false) }
   var forceShowOnboarding by rememberSaveable { mutableStateOf(false) }
   var pendingScanAfterOnboarding by rememberSaveable { mutableStateOf(false) }
   var cleanCategoryKey by rememberSaveable { mutableStateOf(CleanCategoryFilter.TOP_PICKS.key) }
@@ -342,26 +343,25 @@ private fun CleanerProShell(
 
   CompositionLocalProvider(LocalSensoryFeedback provides sensory) {
     LiquidGlassBackground(reduceMotion = state.settings.reduceMotion) {
-      // Hero app opening animation is permanent on every launch (and on Replay from Settings)
-      val shouldShowSplash = showSplash || replaySplashRequested
-      if (shouldShowSplash) {
+      // Hero app opening animation is permanent and unskippable on every launch while the app loads
+      if (showSplash) {
+        LaunchedEffect(Unit) {
+          viewModel.refreshEnvironment()
+        }
         FullHeroOpeningExperience(
           profileName = state.settings.profileName,
           freeStorageBytes = state.freeStorageBytes,
           totalStorageBytes = state.totalStorageBytes,
           reduceMotion = state.settings.reduceMotion,
-          skipIntroSlides = !state.settings.openingAnimationEnabled,
           greetingStyle = state.settings.greetingStyle,
           goalFreeGb = state.settings.storageGoalFreeGb,
           safeJunkBytes = state.safeCandidates.sumOf { it.sizeBytes },
           variantSeed = state.settings.launchCount,
           onStartCleaning = {
             showSplash = false
-            replaySplashRequested = false
           },
           onScanMyPhone = {
             showSplash = false
-            replaySplashRequested = false
             if (state.settings.hasCompletedOnboarding && !forceShowOnboarding) {
               viewModel.startDeepScan(quickCleanAfter = false)
             } else {
@@ -455,6 +455,7 @@ private fun CleanerProShell(
                     isExpandedWidth = isExpandedWidth,
                     onToggleSelect = viewModel::toggleSelection,
                     onSelectItems = viewModel::selectItems,
+                    onToggleSelectAll = viewModel::toggleSelectAllItems,
                     onSelectAllSafe = viewModel::selectSafeCandidates,
                     onQuickCleanSafe = viewModel::quickCleanSafeNow,
                     onSelectDuplicateExtras = viewModel::selectDuplicateExtrasInGroup,
@@ -465,7 +466,9 @@ private fun CleanerProShell(
                     onReviewCleanup = viewModel::requestCleanupReview,
                     onMoveToTrash = viewModel::moveIndexedItemsToTrash,
                     onRestoreTrashItem = viewModel::restoreTrashItem,
+                    onRestoreTrashItems = viewModel::restoreTrashItems,
                     onPurgeTrashItem = viewModel::purgeTrashItem,
+                    onPurgeTrashItems = viewModel::purgeTrashItems,
                     onEmptyRecycleBin = viewModel::emptyRecycleBin,
                     onSetLargeThresholdMb = viewModel::setLargeFileThresholdMb,
                     onLaunchPhotoPicker = {
@@ -484,12 +487,16 @@ private fun CleanerProShell(
                     onBrowseSafTree = viewModel::loadPaneSafTree,
                     onNavigateUp = viewModel::navigatePaneUp,
                     onToggleSelect = viewModel::togglePaneEntrySelection,
+                    onSelectAll = viewModel::selectAllPaneEntries,
                     onClearSelection = viewModel::clearPaneSelection,
                     onCreateFolder = viewModel::createFolderInPane,
                     onRenameEntry = viewModel::renameFileEntry,
                     onBatchRenameSelected = viewModel::batchRenamePaneSelected,
                     onCopyOrMoveBetweenPanes = viewModel::copyOrMoveSelectedBetweenPanes,
                     onMoveSelectedToTrash = viewModel::movePaneSelectedToTrash,
+                    onDeleteSelectedPermanently = viewModel::deletePaneSelectedPermanently,
+                    onMoveEntryToTrash = viewModel::moveSinglePaneEntryToTrash,
+                    onDeleteEntryPermanently = viewModel::deleteSinglePaneEntryPermanently,
                     onCompressSelectedToZip = viewModel::compressPaneSelectedToZip,
                     onInspectArchive = viewModel::inspectArchiveEntry,
                     onExtractArchive = viewModel::extractArchiveEntry,
@@ -506,6 +513,16 @@ private fun CleanerProShell(
                       val intent = container.fileManager.buildShareIntent(entry)
                       if (intent != null) {
                         runCatching { context.startActivity(Intent.createChooser(intent, "Share ${entry.name}")) }
+                      }
+                    },
+                    onShareSelected = { isSecondary ->
+                      val pane = if (isSecondary) state.secondaryPane else state.primaryPane
+                      val selected = pane.entries.filter { it.key in pane.selectedKeys }
+                      val intent = container.fileManager.buildShareMultipleIntent(selected)
+                      if (intent != null) {
+                        runCatching { context.startActivity(Intent.createChooser(intent, "Share ${selected.size} file(s)")) }
+                      } else {
+                        viewModel.postBannerMessage("Select one or more files to share")
                       }
                     },
                     onSetDualPane = viewModel::setDualPaneFiles,
@@ -531,6 +548,25 @@ private fun CleanerProShell(
                         context.startActivity(container.appAnalyzerEngine.buildUninstallIntent(pkg))
                       }
                     },
+                    onUninstallApps = { pkgs ->
+                      pkgs.forEach { pkg ->
+                        runCatching {
+                          context.startActivity(container.appAnalyzerEngine.buildUninstallIntent(pkg))
+                        }
+                      }
+                    },
+                    onClearSelectedCaches = { apps ->
+                      viewModel.clearSelectedAppCaches(apps) { remainingPkgs ->
+                        remainingPkgs.firstOrNull()?.let { pkg ->
+                          runCatching {
+                            context.startActivity(container.appAnalyzerEngine.buildAppDetailsIntent(pkg))
+                          }
+                        }
+                      }
+                    },
+                    onDeleteTempApks = { apkItems ->
+                      viewModel.requestCleanupReview(apkItems)
+                    },
                     onRequestUsageAccess = ::requestUsageAccess,
                     onRefreshDeviceIntel = viewModel::refreshDeviceIntelligence,
                     onAddFileToVault = { vaultPickFileLauncher.launch(arrayOf("*/*")) },
@@ -546,7 +582,9 @@ private fun CleanerProShell(
                       }
                     },
                     onRestoreVaultItem = viewModel::restoreVaultItem,
+                    onRestoreVaultItems = viewModel::restoreVaultItems,
                     onDeleteVaultItem = viewModel::deleteVaultItem,
+                    onDeleteVaultItems = viewModel::deleteVaultItems,
                     onSetAppLockPin = viewModel::setAppLockPin,
                     onDisableAppLock = viewModel::disableAppLock,
                     onClearClipboard = viewModel::clearClipboardSafely,
@@ -592,8 +630,7 @@ private fun CleanerProShell(
                     onExportBackup = { exportBackupLauncher.launch("cleaner_pro_backup.json") },
                     onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                     onClearLocalHistory = viewModel::clearAllLocalHistory,
-                    onReopenOnboarding = { forceShowOnboarding = true },
-                    onReplayOpeningAnimation = { replaySplashRequested = true }
+                    onReopenOnboarding = { forceShowOnboarding = true }
                   )
                 }
               }

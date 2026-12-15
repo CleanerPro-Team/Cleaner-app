@@ -8,6 +8,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Process
 import android.provider.Settings
 import com.nishant.cleanerpro.domain.model.InstalledAppInfo
@@ -17,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class AppAnalyzerEngine(
   private val context: Context,
@@ -46,15 +48,14 @@ class AppAnalyzerEngine(
   suspend fun loadLaunchableApps(includeSystemApps: Boolean): List<InstalledAppInfo> =
     withContext(Dispatchers.IO) {
       val pm = context.packageManager
-      val mainIntent = Intent(Intent.ACTION_MAIN).apply {
-        addCategory(Intent.CATEGORY_LAUNCHER)
-      }
-      val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0L))
-      } else {
-        @Suppress("DEPRECATION")
-        pm.queryIntentActivities(mainIntent, 0)
-      }
+      val installedPackages = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+        } else {
+          @Suppress("DEPRECATION")
+          pm.getInstalledPackages(PackageManager.GET_PERMISSIONS)
+        }
+      }.getOrElse { emptyList() }
 
       val usageGranted = permissionChecker.hasUsageStatsPermission()
       val lastUsedMap = if (usageGranted) queryLastUsedMap() else emptyMap()
@@ -64,33 +65,42 @@ class AppAnalyzerEngine(
         null
       }
 
-      val uniquePackages = LinkedHashSet<String>()
-      for (info in resolved) {
-        info.activityInfo?.packageName?.let { uniquePackages.add(it) }
+      val externalRoot = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+
+      val packageList = if (installedPackages.isNotEmpty()) {
+        installedPackages
+      } else {
+        val mainIntent = Intent(Intent.ACTION_MAIN).apply {
+          addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+          @Suppress("DEPRECATION")
+          pm.queryIntentActivities(mainIntent, 0)
+        }
+        resolved.mapNotNull { info ->
+          val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+          runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+              pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+            } else {
+              @Suppress("DEPRECATION")
+              pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
+            }
+          }.getOrNull()
+        }.distinctBy { it.packageName }
       }
 
       val results = coroutineScope {
-        uniquePackages.map { pkg ->
+        packageList.map { pkgInfo ->
           async(queryDispatcher) {
-            val pkgInfo = try {
-              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getPackageInfo(
-                  pkg,
-                  PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
-                )
-              } else {
-                @Suppress("DEPRECATION")
-                pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
-              }
-            } catch (_: Exception) {
-              null
-            } ?: return@async null
-
+            val pkg = pkgInfo.packageName
             val appInfo = pkgInfo.applicationInfo ?: return@async null
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             if (!includeSystemApps && isSystem) return@async null
 
-            val appName = appInfo.loadLabel(pm).toString()
+            val appName = runCatching { appInfo.loadLabel(pm).toString() }.getOrDefault(pkg)
             val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
               pkgInfo.longVersionCode
             } else {
@@ -100,6 +110,44 @@ class AppAnalyzerEngine(
 
             val reqPerms = pkgInfo.requestedPermissions?.toList().orEmpty()
             val sensitive = reqPerms.mapNotNull { SENSITIVE_PERMISSIONS[it] }.distinct()
+
+            val brokenReason = when {
+              (appInfo.flags and ApplicationInfo.FLAG_INSTALLED) == 0 -> "Residual / Uninstalled"
+              (appInfo.flags and ApplicationInfo.FLAG_IS_DATA_ONLY) != 0 -> "Data-only residual"
+              appInfo.sourceDir.isNullOrBlank() || !File(appInfo.sourceDir).exists() -> "Missing APK / Broken"
+              !appInfo.enabled -> "Disabled app"
+              else -> null
+            }
+
+            val accessiblePaths = mutableListOf<String>()
+            var accessibleBytes = 0L
+            if (pkg == context.packageName) {
+              listOfNotNull(context.cacheDir, context.externalCacheDir).forEach { dir ->
+                if (dir.exists()) {
+                  val bytes = measureDirBytes(dir)
+                  if (bytes > 0L) {
+                    accessibleBytes += bytes
+                    accessiblePaths += dir.absolutePath
+                  }
+                }
+              }
+            } else if (externalRoot != null) {
+              val pkgExtBase = File(externalRoot, "Android/data/$pkg")
+              listOf(
+                File(pkgExtBase, "cache"),
+                File(pkgExtBase, "files/cache"),
+                File(pkgExtBase, "files/temp"),
+                File(pkgExtBase, "files/tmp")
+              ).forEach { dir ->
+                if (dir.exists() && dir.canRead()) {
+                  val bytes = measureDirBytes(dir)
+                  if (bytes > 0L) {
+                    accessibleBytes += bytes
+                    accessiblePaths += dir.absolutePath
+                  }
+                }
+              }
+            }
 
             var appBytes: Long? = null
             var dataBytes: Long? = null
@@ -151,7 +199,12 @@ class AppAnalyzerEngine(
               statsUnavailableReason = unavailableReason,
               lastTimeUsedMillis = lastUsedMap[pkg]?.takeIf { it > 0L },
               requestedPermissions = reqPerms,
-              sensitivePermissions = sensitive
+              sensitivePermissions = sensitive,
+              isEnabled = appInfo.enabled,
+              isBrokenOrStub = brokenReason != null,
+              brokenReason = brokenReason,
+              accessibleCacheBytes = accessibleBytes,
+              accessibleCachePaths = accessiblePaths
             )
           }
         }.awaitAll().filterNotNull()
@@ -162,6 +215,53 @@ class AppAnalyzerEngine(
           .thenBy { it.appName.lowercase() }
       )
     }
+
+  suspend fun clearAccessibleAppCaches(apps: List<InstalledAppInfo>): Pair<Int, Long> =
+    withContext(Dispatchers.IO) {
+      var clearedApps = 0
+      var reclaimedBytes = 0L
+      for (app in apps) {
+        var appCleared = false
+        for (path in app.accessibleCachePaths) {
+          val dir = File(path)
+          if (dir.exists()) {
+            val bytes = deleteDirContents(dir)
+            if (bytes > 0L) {
+              reclaimedBytes += bytes
+              appCleared = true
+            }
+          }
+        }
+        if (appCleared) clearedApps++
+      }
+      clearedApps to reclaimedBytes
+    }
+
+  private fun measureDirBytes(dir: File): Long {
+    var total = 0L
+    val children = dir.listFiles() ?: return 0L
+    for (child in children) {
+      total += if (child.isDirectory) measureDirBytes(child) else child.length()
+    }
+    return total
+  }
+
+  private fun deleteDirContents(dir: File): Long {
+    var deletedBytes = 0L
+    val children = dir.listFiles() ?: return 0L
+    for (child in children) {
+      if (child.isDirectory) {
+        deletedBytes += deleteDirContents(child)
+        child.delete()
+      } else {
+        val len = child.length()
+        if (child.delete()) {
+          deletedBytes += len
+        }
+      }
+    }
+    return deletedBytes
+  }
 
   private fun queryLastUsedMap(): Map<String, Long> {
     val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return emptyMap()

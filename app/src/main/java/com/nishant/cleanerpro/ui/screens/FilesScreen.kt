@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFileMove
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarBorder
@@ -96,12 +98,16 @@ fun FilesScreen(
   onBrowseSafTree: (isSecondary: Boolean, treeUri: String, label: String) -> Unit,
   onNavigateUp: (isSecondary: Boolean) -> Unit,
   onToggleSelect: (isSecondary: Boolean, key: String) -> Unit,
+  onSelectAll: (isSecondary: Boolean, visibleKeys: List<String>) -> Unit,
   onClearSelection: (isSecondary: Boolean) -> Unit,
   onCreateFolder: (isSecondary: Boolean, name: String) -> Unit,
   onRenameEntry: (isSecondary: Boolean, entry: FileBrowserEntry, newName: String) -> Unit,
   onBatchRenameSelected: (isSecondary: Boolean, prefix: String) -> Unit,
   onCopyOrMoveBetweenPanes: (fromSecondary: Boolean, move: Boolean) -> Unit,
   onMoveSelectedToTrash: (isSecondary: Boolean) -> Unit,
+  onDeleteSelectedPermanently: (isSecondary: Boolean) -> Unit,
+  onMoveEntryToTrash: (isSecondary: Boolean, entry: FileBrowserEntry) -> Unit,
+  onDeleteEntryPermanently: (isSecondary: Boolean, entry: FileBrowserEntry) -> Unit,
   onCompressSelectedToZip: (isSecondary: Boolean, zipName: String) -> Unit,
   onInspectArchive: (FileBrowserEntry) -> Unit,
   onExtractArchive: (isSecondary: Boolean, entry: FileBrowserEntry) -> Unit,
@@ -110,6 +116,7 @@ fun FilesScreen(
   onLockEntryInVault: (isSecondary: Boolean, entry: FileBrowserEntry) -> Unit,
   onOpenEntryExternal: (FileBrowserEntry) -> Unit,
   onShareEntry: (FileBrowserEntry) -> Unit,
+  onShareSelected: (isSecondary: Boolean) -> Unit,
   onSetDualPane: (Boolean) -> Unit,
   onSetGridMode: (Boolean) -> Unit,
   onAddSafFolder: () -> Unit,
@@ -129,6 +136,8 @@ fun FilesScreen(
   var showCreateFolderDialog by remember { mutableStateOf(false) }
   var showBatchRenameDialog by remember { mutableStateOf(false) }
   var showZipDialog by remember { mutableStateOf(false) }
+  var showPermanentDeleteDialog by remember { mutableStateOf(false) }
+  var singleDeleteTarget by remember { mutableStateOf<Pair<Boolean, FileBrowserEntry>?>(null) }
   var renameTarget by remember { mutableStateOf<Pair<Boolean, FileBrowserEntry>?>(null) }
 
   val targetIsSecondary = dualPane && activePaneIdx == 1
@@ -325,6 +334,7 @@ fun FilesScreen(
               }
             },
             onToggleSelect = { onToggleSelect(false, it) },
+            onSelectAll = { onSelectAll(false, it) },
             onToggleFavorite = {
               val id = state.primaryPane.activeSafUri ?: state.primaryPane.currentPath
               val label = File(state.primaryPane.currentPath).name.ifBlank { state.primaryPane.currentPath }
@@ -333,6 +343,8 @@ fun FilesScreen(
             onOpenExternal = onOpenEntryExternal,
             onShare = onShareEntry,
             onRename = { renameTarget = false to it },
+            onMoveToTrash = { onMoveEntryToTrash(false, it) },
+            onDeletePermanently = { singleDeleteTarget = false to it },
             onInspectArchive = onInspectArchive,
             onLockVault = { onLockEntryInVault(false, it) },
             modifier = Modifier.weight(1f).fillMaxSize()
@@ -359,6 +371,7 @@ fun FilesScreen(
               }
             },
             onToggleSelect = { onToggleSelect(true, it) },
+            onSelectAll = { onSelectAll(true, it) },
             onToggleFavorite = {
               val id = state.secondaryPane.activeSafUri ?: state.secondaryPane.currentPath
               val label = File(state.secondaryPane.currentPath).name.ifBlank { state.secondaryPane.currentPath }
@@ -367,6 +380,8 @@ fun FilesScreen(
             onOpenExternal = onOpenEntryExternal,
             onShare = onShareEntry,
             onRename = { renameTarget = true to it },
+            onMoveToTrash = { onMoveEntryToTrash(true, it) },
+            onDeletePermanently = { singleDeleteTarget = true to it },
             onInspectArchive = onInspectArchive,
             onLockVault = { onLockEntryInVault(true, it) },
             modifier = Modifier.weight(1f).fillMaxSize()
@@ -395,6 +410,7 @@ fun FilesScreen(
             }
           },
           onToggleSelect = { onToggleSelect(targetIsSecondary, it) },
+          onSelectAll = { onSelectAll(targetIsSecondary, it) },
           onToggleFavorite = {
             val id = activePane.activeSafUri ?: activePane.currentPath
             val label = File(activePane.currentPath).name.ifBlank { activePane.currentPath }
@@ -403,6 +419,8 @@ fun FilesScreen(
           onOpenExternal = onOpenEntryExternal,
           onShare = onShareEntry,
           onRename = { renameTarget = targetIsSecondary to it },
+          onMoveToTrash = { onMoveEntryToTrash(targetIsSecondary, it) },
+          onDeletePermanently = { singleDeleteTarget = targetIsSecondary to it },
           onInspectArchive = onInspectArchive,
           onLockVault = { onLockEntryInVault(targetIsSecondary, it) },
           modifier = Modifier.weight(1f).fillMaxWidth()
@@ -485,13 +503,35 @@ fun FilesScreen(
               }
               item {
                 GlassActionButton(
+                  text = "Share",
+                  icon = Icons.Outlined.Share,
+                  isPrimary = false,
+                  compact = true,
+                  hapticsEnabled = haptics,
+                  reduceMotion = reduceMotion,
+                  onClick = { onShareSelected(targetIsSecondary) }
+                )
+              }
+              item {
+                GlassActionButton(
                   text = "Trash",
                   icon = Icons.Outlined.DeleteOutline,
-                  isDestructive = true,
+                  isPrimary = false,
                   compact = true,
                   hapticsEnabled = haptics,
                   reduceMotion = reduceMotion,
                   onClick = { onMoveSelectedToTrash(targetIsSecondary) }
+                )
+              }
+              item {
+                GlassActionButton(
+                  text = "Delete",
+                  icon = Icons.Outlined.DeleteForever,
+                  isDestructive = true,
+                  compact = true,
+                  hapticsEnabled = haptics,
+                  reduceMotion = reduceMotion,
+                  onClick = { showPermanentDeleteDialog = true }
                 )
               }
             }
@@ -504,6 +544,56 @@ fun FilesScreen(
   }
 
   // Create Folder Dialog
+  if (showPermanentDeleteDialog) {
+    AlertDialog(
+      onDismissRequest = { showPermanentDeleteDialog = false },
+      containerColor = glass.surfaceWhite,
+      shape = RoundedCornerShape(24.dp),
+      title = { Text("Delete Permanently?") },
+      text = {
+        Text(
+          "Permanently delete ${activePane.selectedKeys.size} selected item(s)? This bypasses Recycle Bin and cannot be undone.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = glass.textSecondary
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = {
+          showPermanentDeleteDialog = false
+          onDeleteSelectedPermanently(targetIsSecondary)
+        }) { Text("Delete Forever", color = glass.dangerRed) }
+      },
+      dismissButton = {
+        TextButton(onClick = { showPermanentDeleteDialog = false }) { Text("Cancel") }
+      }
+    )
+  }
+
+  singleDeleteTarget?.let { (isSec, targetEntry) ->
+    AlertDialog(
+      onDismissRequest = { singleDeleteTarget = null },
+      containerColor = glass.surfaceWhite,
+      shape = RoundedCornerShape(24.dp),
+      title = { Text("Delete Permanently?") },
+      text = {
+        Text(
+          "Permanently delete \"${targetEntry.name}\"? This cannot be undone.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = glass.textSecondary
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = {
+          singleDeleteTarget = null
+          onDeleteEntryPermanently(isSec, targetEntry)
+        }) { Text("Delete Forever", color = glass.dangerRed) }
+      },
+      dismissButton = {
+        TextButton(onClick = { singleDeleteTarget = null }) { Text("Cancel") }
+      }
+    )
+  }
+
   if (showCreateFolderDialog) {
     var folderName by remember { mutableStateOf("") }
     AlertDialog(
@@ -679,10 +769,13 @@ private fun FileBrowserPaneView(
   onNavigateUp: () -> Unit,
   onOpenDir: (FileBrowserEntry) -> Unit,
   onToggleSelect: (String) -> Unit,
+  onSelectAll: (List<String>) -> Unit,
   onToggleFavorite: () -> Unit,
   onOpenExternal: (FileBrowserEntry) -> Unit,
   onShare: (FileBrowserEntry) -> Unit,
   onRename: (FileBrowserEntry) -> Unit,
+  onMoveToTrash: (FileBrowserEntry) -> Unit,
+  onDeletePermanently: (FileBrowserEntry) -> Unit,
   onInspectArchive: (FileBrowserEntry) -> Unit,
   onLockVault: (FileBrowserEntry) -> Unit,
   modifier: Modifier = Modifier
@@ -741,13 +834,28 @@ private fun FileBrowserPaneView(
           )
         }
       }
-      TallySpringIconButton(
-        onClick = onToggleFavorite,
-        icon = if (isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
-        contentDescription = "Favorite folder",
-        tint = if (isFavorite) glass.warningAmber else glass.textSecondary,
-        reduceMotion = reduceMotion
-      )
+      Row {
+        if (filtered.isNotEmpty()) {
+          val allSelected = filtered.all { it.key in pane.selectedKeys }
+          TallySpringIconButton(
+            onClick = {
+              onFocus()
+              onSelectAll(filtered.map { it.key })
+            },
+            icon = Icons.Outlined.SelectAll,
+            contentDescription = if (allSelected) "Deselect all" else "Select all",
+            tint = if (allSelected) glass.accentBlue else glass.textSecondary,
+            reduceMotion = reduceMotion
+          )
+        }
+        TallySpringIconButton(
+          onClick = onToggleFavorite,
+          icon = if (isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+          contentDescription = "Favorite folder",
+          tint = if (isFavorite) glass.warningAmber else glass.textSecondary,
+          reduceMotion = reduceMotion
+        )
+      }
     }
 
     if (!pane.errorMessage.isNullOrBlank()) {
@@ -812,6 +920,8 @@ private fun FileBrowserPaneView(
             },
             onShare = { onShare(entry) },
             onRename = { onRename(entry) },
+            onMoveToTrash = { onMoveToTrash(entry) },
+            onDeletePermanently = { onDeletePermanently(entry) },
             onInspectArchive = { onInspectArchive(entry) },
             onLockVault = { onLockVault(entry) }
           )
@@ -831,6 +941,8 @@ private fun FileEntryRow(
   onToggleSelect: () -> Unit,
   onShare: () -> Unit,
   onRename: () -> Unit,
+  onMoveToTrash: () -> Unit,
+  onDeletePermanently: () -> Unit,
   onInspectArchive: () -> Unit,
   onLockVault: () -> Unit
 ) {
@@ -907,6 +1019,16 @@ private fun FileEntryRow(
               )
             }
           }
+          DropdownMenuItem(
+            text = { Text("Move to Trash") },
+            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
+            onClick = { showMenu = false; onMoveToTrash() }
+          )
+          DropdownMenuItem(
+            text = { Text("Delete Permanently", color = glass.dangerRed) },
+            leadingIcon = { Icon(Icons.Outlined.DeleteForever, contentDescription = null, tint = glass.dangerRed) },
+            onClick = { showMenu = false; onDeletePermanently() }
+          )
         }
       }
     }

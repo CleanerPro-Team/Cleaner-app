@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +62,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nishant.cleanerpro.data.local.VaultItemEntity
+import com.nishant.cleanerpro.domain.model.IndexedFileItem
+import com.nishant.cleanerpro.domain.model.InstalledAppInfo
 import com.nishant.cleanerpro.engine.FormatUtils
 import com.nishant.cleanerpro.ui.CleanerUiState
 import com.nishant.cleanerpro.ui.components.GlassActionButton
@@ -87,12 +91,17 @@ fun SuiteHubScreen(
   onToggleSystemApps: (Boolean) -> Unit,
   onOpenAppInfo: (String) -> Unit,
   onUninstallApp: (String) -> Unit,
+  onUninstallApps: (List<String>) -> Unit,
+  onClearSelectedCaches: (List<InstalledAppInfo>) -> Unit,
+  onDeleteTempApks: (List<IndexedFileItem>) -> Unit,
   onRequestUsageAccess: () -> Unit,
   onRefreshDeviceIntel: () -> Unit,
   onAddFileToVault: () -> Unit,
   onPreviewVaultItem: (VaultItemEntity) -> Unit,
   onRestoreVaultItem: (VaultItemEntity) -> Unit,
+  onRestoreVaultItems: (List<VaultItemEntity>) -> Unit,
   onDeleteVaultItem: (VaultItemEntity) -> Unit,
+  onDeleteVaultItems: (List<VaultItemEntity>) -> Unit,
   onSetAppLockPin: (String) -> Unit,
   onDisableAppLock: () -> Unit,
   onClearClipboard: () -> Unit,
@@ -143,6 +152,9 @@ fun SuiteHubScreen(
           onToggleSystemApps = onToggleSystemApps,
           onOpenAppInfo = onOpenAppInfo,
           onUninstallApp = onUninstallApp,
+          onUninstallApps = onUninstallApps,
+          onClearSelectedCaches = onClearSelectedCaches,
+          onDeleteTempApks = onDeleteTempApks,
           onRequestUsageAccess = onRequestUsageAccess,
           modifier = Modifier.weight(1f)
         )
@@ -163,7 +175,9 @@ fun SuiteHubScreen(
           onAddFileToVault = onAddFileToVault,
           onPreviewVaultItem = onPreviewVaultItem,
           onRestoreVaultItem = onRestoreVaultItem,
+          onRestoreVaultItems = onRestoreVaultItems,
           onDeleteVaultItem = onDeleteVaultItem,
+          onDeleteVaultItems = onDeleteVaultItems,
           onSetAppLockPin = onSetAppLockPin,
           onDisableAppLock = onDisableAppLock,
           onClearClipboard = onClearClipboard,
@@ -394,7 +408,9 @@ private fun VaultAndPrivacyTab(
   onAddFileToVault: () -> Unit,
   onPreviewVaultItem: (VaultItemEntity) -> Unit,
   onRestoreVaultItem: (VaultItemEntity) -> Unit,
+  onRestoreVaultItems: (List<VaultItemEntity>) -> Unit,
   onDeleteVaultItem: (VaultItemEntity) -> Unit,
+  onDeleteVaultItems: (List<VaultItemEntity>) -> Unit,
   onSetAppLockPin: (String) -> Unit,
   onDisableAppLock: () -> Unit,
   onClearClipboard: () -> Unit,
@@ -404,6 +420,7 @@ private fun VaultAndPrivacyTab(
   val haptics = state.settings.hapticsEnabled
   val reduceMotion = state.settings.reduceMotion
   var showPinDialog by remember { mutableStateOf(false) }
+  var selectedVaultIds by rememberSaveable { mutableStateOf(setOf<Long>()) }
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -523,13 +540,94 @@ private fun VaultAndPrivacyTab(
           }
         }
       } else {
+        val allVaultIds = state.vaultItems.map { it.id }.toSet()
+        val activeVaultSelection = selectedVaultIds.intersect(allVaultIds)
+        val allVaultSelected = allVaultIds.isNotEmpty() && activeVaultSelection.size == allVaultIds.size
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = "${state.vaultItems.size} encrypted file(s)",
+              style = MaterialTheme.typography.bodySmall,
+              color = glass.textSecondary,
+              fontWeight = FontWeight.SemiBold
+            )
+            GlassActionButton(
+              text = if (allVaultSelected) "Deselect All" else "Select All",
+              isPrimary = false,
+              compact = true,
+              hapticsEnabled = haptics,
+              reduceMotion = reduceMotion,
+              onClick = {
+                selectedVaultIds = if (allVaultSelected) emptySet() else allVaultIds
+              }
+            )
+          }
+        }
+        if (activeVaultSelection.isNotEmpty()) {
+          val selectedVaultList = state.vaultItems.filter { it.id in activeVaultSelection }
+          item {
+            GlassCard(elevated = true, hapticsEnabled = haptics, reduceMotion = reduceMotion, contentPadding = PaddingValues(12.dp), modifier = Modifier.fillMaxWidth()) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Text("${selectedVaultList.size} selected", style = MaterialTheme.typography.titleSmall, color = glass.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  GlassActionButton(
+                    text = "Restore (${selectedVaultList.size})",
+                    isPrimary = false,
+                    compact = true,
+                    hapticsEnabled = haptics,
+                    reduceMotion = reduceMotion,
+                    onClick = {
+                      onRestoreVaultItems(selectedVaultList)
+                      selectedVaultIds = emptySet()
+                    }
+                  )
+                  GlassActionButton(
+                    text = "Delete (${selectedVaultList.size})",
+                    isDestructive = true,
+                    compact = true,
+                    hapticsEnabled = haptics,
+                    reduceMotion = reduceMotion,
+                    onClick = {
+                      onDeleteVaultItems(selectedVaultList)
+                      selectedVaultIds = emptySet()
+                    }
+                  )
+                }
+              }
+            }
+          }
+        }
         items(state.vaultItems, key = { it.id }) { vaultItem ->
-          GlassCard(hapticsEnabled = haptics, reduceMotion = reduceMotion, contentPadding = PaddingValues(14.dp), modifier = Modifier.fillMaxWidth()) {
+          val isSel = vaultItem.id in activeVaultSelection
+          GlassCard(
+            selected = isSel,
+            onClick = {
+              selectedVaultIds = if (isSel) activeVaultSelection - vaultItem.id else activeVaultSelection + vaultItem.id
+            },
+            hapticsEnabled = haptics,
+            reduceMotion = reduceMotion,
+            contentPadding = PaddingValues(12.dp),
+            modifier = Modifier.fillMaxWidth()
+          ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
+              Checkbox(
+                checked = isSel,
+                onCheckedChange = {
+                  selectedVaultIds = if (isSel) activeVaultSelection - vaultItem.id else activeVaultSelection + vaultItem.id
+                }
+              )
               Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
                   text = vaultItem.originalName,

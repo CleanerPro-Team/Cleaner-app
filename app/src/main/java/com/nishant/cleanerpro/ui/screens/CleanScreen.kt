@@ -121,6 +121,7 @@ fun CleanScreen(
   isExpandedWidth: Boolean,
   onToggleSelect: (String) -> Unit,
   onSelectItems: (List<IndexedFileItem>) -> Unit,
+  onToggleSelectAll: (List<IndexedFileItem>) -> Unit,
   onSelectAllSafe: () -> Unit,
   onQuickCleanSafe: () -> Unit,
   onSelectDuplicateExtras: (DuplicateGroup) -> Unit,
@@ -131,7 +132,9 @@ fun CleanScreen(
   onReviewCleanup: (List<IndexedFileItem>) -> Unit,
   onMoveToTrash: (List<IndexedFileItem>) -> Unit,
   onRestoreTrashItem: (RecycleBinEntity) -> Unit,
+  onRestoreTrashItems: (List<RecycleBinEntity>) -> Unit,
   onPurgeTrashItem: (RecycleBinEntity) -> Unit,
+  onPurgeTrashItems: (List<RecycleBinEntity>) -> Unit,
   onEmptyRecycleBin: () -> Unit,
   onSetLargeThresholdMb: (Long) -> Unit,
   onLaunchPhotoPicker: () -> Unit,
@@ -149,6 +152,7 @@ fun CleanScreen(
   var riskFilter by rememberSaveable { mutableStateOf(CleanRiskFilter.ALL) }
   var typeFilter by rememberSaveable { mutableStateOf(CleanMediaTypeFilter.ALL) }
   var sortOrder by rememberSaveable { mutableStateOf(CleanSortOrder.RECOMMENDED) }
+  var selectedTrashIds by rememberSaveable { mutableStateOf(setOf<Long>()) }
 
   val normalizedQuery = remember(searchQuery) { searchQuery.trim().lowercase() }
 
@@ -595,6 +599,7 @@ fun CleanScreen(
             val safeVisibleCount = remember(filteredFiles) {
               filteredFiles.count { it.riskClassification == RiskClassification.SAFE_CANDIDATE }
             }
+            val allVisibleSelected = filteredFiles.all { it.uniqueKey in state.selectedKeys }
             Row(
               modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
               horizontalArrangement = Arrangement.SpaceBetween,
@@ -604,18 +609,31 @@ fun CleanScreen(
                 text = "${filteredFiles.size} file(s) • ${FormatUtils.formatBytes(filteredFiles.sumOf { it.sizeBytes })}",
                 style = MaterialTheme.typography.bodySmall,
                 color = glass.textSecondary,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
               )
-              GlassActionButton(
-                text = if (safeVisibleCount > 0) "Select Safe ($safeVisibleCount)" else "Select Safe",
-                isPrimary = false,
-                compact = true,
-                enabled = safeVisibleCount > 0,
-                hapticsEnabled = haptics,
-                reduceMotion = reduceMotion,
-                onClick = { onSelectItems(filteredFiles) },
-                modifier = Modifier.testTag("select_visible_safe_button")
-              )
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (safeVisibleCount > 0) {
+                  GlassActionButton(
+                    text = "Safe ($safeVisibleCount)",
+                    isPrimary = false,
+                    compact = true,
+                    hapticsEnabled = haptics,
+                    reduceMotion = reduceMotion,
+                    onClick = { onSelectItems(filteredFiles) },
+                    modifier = Modifier.testTag("select_visible_safe_button")
+                  )
+                }
+                GlassActionButton(
+                  text = if (allVisibleSelected) "Deselect All" else "Select All",
+                  isPrimary = false,
+                  compact = true,
+                  hapticsEnabled = haptics,
+                  reduceMotion = reduceMotion,
+                  onClick = { onToggleSelectAll(filteredFiles) },
+                  modifier = Modifier.testTag("select_all_visible_button")
+                )
+              }
             }
           }
         }
@@ -646,6 +664,40 @@ fun CleanScreen(
                 )
               }
             } else {
+              val allDupItems = filteredDuplicateGroups.flatMap { it.items }
+              val allDupSelected = allDupItems.isNotEmpty() && allDupItems.all { it.uniqueKey in state.selectedKeys }
+              item {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text(
+                    text = "${filteredDuplicateGroups.size} group(s)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.textSecondary,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassActionButton(
+                      text = "Select Extras",
+                      isPrimary = false,
+                      compact = true,
+                      hapticsEnabled = haptics,
+                      reduceMotion = reduceMotion,
+                      onClick = onSelectAllDuplicateExtras
+                    )
+                    GlassActionButton(
+                      text = if (allDupSelected) "Deselect All" else "Select All",
+                      isPrimary = false,
+                      compact = true,
+                      hapticsEnabled = haptics,
+                      reduceMotion = reduceMotion,
+                      onClick = { onToggleSelectAll(allDupItems) }
+                    )
+                  }
+                }
+              }
               items(filteredDuplicateGroups, key = { "${it.fileSizeBytes}_${it.sha256}" }) { group ->
                 DuplicateGroupGlassCard(
                   group = group,
@@ -670,6 +722,30 @@ fun CleanScreen(
                 )
               }
             } else {
+              val allSimilarItems = state.similarPhotoGroups.flatMap { it.items }
+              val allSimilarSelected = allSimilarItems.isNotEmpty() && allSimilarItems.all { it.uniqueKey in state.selectedKeys }
+              item {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text(
+                    text = "${state.similarPhotoGroups.size} group(s)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.textSecondary,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                  GlassActionButton(
+                    text = if (allSimilarSelected) "Deselect All" else "Select All",
+                    isPrimary = false,
+                    compact = true,
+                    hapticsEnabled = haptics,
+                    reduceMotion = reduceMotion,
+                    onClick = { onToggleSelectAll(allSimilarItems) }
+                  )
+                }
+              }
               items(state.similarPhotoGroups, key = { it.groupId }) { group ->
                 SimilarPhotoGroupCard(
                   group = group,
@@ -693,6 +769,30 @@ fun CleanScreen(
                 )
               }
             } else {
+              val blurryItems = state.blurryPhotos.map { it.item }
+              val allBlurrySelected = blurryItems.all { it.uniqueKey in state.selectedKeys }
+              item {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text(
+                    text = "${blurryItems.size} blurry shot(s)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.textSecondary,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                  GlassActionButton(
+                    text = if (allBlurrySelected) "Deselect All" else "Select All",
+                    isPrimary = false,
+                    compact = true,
+                    hapticsEnabled = haptics,
+                    reduceMotion = reduceMotion,
+                    onClick = { onToggleSelectAll(blurryItems) }
+                  )
+                }
+              }
               items(state.blurryPhotos, key = { it.item.uniqueKey }) { candidate ->
                 BlurryPhotoGlassCard(
                   candidate = candidate,
@@ -715,6 +815,30 @@ fun CleanScreen(
                 )
               }
             } else {
+              val apkItems = filteredApks.map { it.fileItem }
+              val allApksSelected = apkItems.all { it.uniqueKey in state.selectedKeys }
+              item {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text(
+                    text = "${apkItems.size} APK file(s)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.textSecondary,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                  GlassActionButton(
+                    text = if (allApksSelected) "Deselect All" else "Select All",
+                    isPrimary = false,
+                    compact = true,
+                    hapticsEnabled = haptics,
+                    reduceMotion = reduceMotion,
+                    onClick = { onToggleSelectAll(apkItems) }
+                  )
+                }
+              }
               items(filteredApks, key = { it.fileItem.uniqueKey }) { apk ->
                 ApkGlassCard(
                   apk = apk,
@@ -729,6 +853,9 @@ fun CleanScreen(
           }
           CleanCategoryFilter.TRASH -> {
             if (state.recycleBinItems.isNotEmpty()) {
+              val allTrashIds = state.recycleBinItems.map { it.id }.toSet()
+              val activeTrashSelection = selectedTrashIds.intersect(allTrashIds)
+              val allTrashSelected = allTrashIds.isNotEmpty() && activeTrashSelection.size == allTrashIds.size
               item {
                 Row(
                   modifier = Modifier.fillMaxWidth(),
@@ -738,23 +865,89 @@ fun CleanScreen(
                   Text(
                     text = "${state.recycleBinItems.size} item(s) • Auto-purged after 30 days",
                     style = MaterialTheme.typography.bodySmall,
-                    color = glass.textSecondary
+                    color = glass.textSecondary,
+                    modifier = Modifier.weight(1f)
                   )
-                  GlassActionButton(
-                    text = "Empty All",
-                    isDestructive = true,
-                    compact = true,
-                    hapticsEnabled = haptics,
-                    reduceMotion = reduceMotion,
-                    onClick = onEmptyRecycleBin
-                  )
+                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassActionButton(
+                      text = if (allTrashSelected) "Deselect All" else "Select All",
+                      isPrimary = false,
+                      compact = true,
+                      hapticsEnabled = haptics,
+                      reduceMotion = reduceMotion,
+                      onClick = {
+                        selectedTrashIds = if (allTrashSelected) emptySet() else allTrashIds
+                      }
+                    )
+                    GlassActionButton(
+                      text = "Empty All",
+                      isDestructive = true,
+                      compact = true,
+                      hapticsEnabled = haptics,
+                      reduceMotion = reduceMotion,
+                      onClick = {
+                        selectedTrashIds = emptySet()
+                        onEmptyRecycleBin()
+                      }
+                    )
+                  }
+                }
+              }
+              if (activeTrashSelection.isNotEmpty()) {
+                val selectedTrashList = state.recycleBinItems.filter { it.id in activeTrashSelection }
+                item {
+                  GlassCard(elevated = true, hapticsEnabled = haptics, reduceMotion = reduceMotion, contentPadding = PaddingValues(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
+                    ) {
+                      Text(
+                        text = "${selectedTrashList.size} selected",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = glass.textPrimary
+                      )
+                      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GlassActionButton(
+                          text = "Restore (${selectedTrashList.size})",
+                          isPrimary = false,
+                          compact = true,
+                          hapticsEnabled = haptics,
+                          reduceMotion = reduceMotion,
+                          onClick = {
+                            onRestoreTrashItems(selectedTrashList)
+                            selectedTrashIds = emptySet()
+                          }
+                        )
+                        GlassActionButton(
+                          text = "Delete (${selectedTrashList.size})",
+                          isDestructive = true,
+                          compact = true,
+                          hapticsEnabled = haptics,
+                          reduceMotion = reduceMotion,
+                          onClick = {
+                            onPurgeTrashItems(selectedTrashList)
+                            selectedTrashIds = emptySet()
+                          }
+                        )
+                      }
+                    }
+                  }
                 }
               }
               items(state.recycleBinItems, key = { it.id }) { trash ->
                 RecycleBinRowCard(
                   item = trash,
+                  selected = trash.id in activeTrashSelection,
                   haptics = haptics,
                   reduceMotion = reduceMotion,
+                  onToggleSelect = {
+                    selectedTrashIds = if (trash.id in activeTrashSelection) {
+                      activeTrashSelection - trash.id
+                    } else {
+                      activeTrashSelection + trash.id
+                    }
+                  },
                   onRestore = { onRestoreTrashItem(trash) },
                   onPurge = { onPurgeTrashItem(trash) }
                 )
@@ -1222,16 +1415,20 @@ private fun BlurryPhotoGlassCard(
 @Composable
 private fun RecycleBinRowCard(
   item: RecycleBinEntity,
+  selected: Boolean,
   haptics: Boolean,
   reduceMotion: Boolean,
+  onToggleSelect: () -> Unit,
   onRestore: () -> Unit,
   onPurge: () -> Unit
 ) {
   val glass = LocalGlassTokens.current
   GlassCard(
+    selected = selected,
+    onClick = onToggleSelect,
     hapticsEnabled = haptics,
     reduceMotion = reduceMotion,
-    contentPadding = PaddingValues(14.dp),
+    contentPadding = PaddingValues(12.dp),
     modifier = Modifier.fillMaxWidth()
   ) {
     Row(
@@ -1239,6 +1436,7 @@ private fun RecycleBinRowCard(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween
     ) {
+      Checkbox(checked = selected, onCheckedChange = { onToggleSelect() })
       Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
         Text(
           text = item.originalName,

@@ -98,7 +98,6 @@ fun SettingsScreen(
   onImportBackup: () -> Unit,
   onClearLocalHistory: () -> Unit,
   onReopenOnboarding: () -> Unit,
-  onReplayOpeningAnimation: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val glass = LocalGlassTokens.current
@@ -240,22 +239,6 @@ fun SettingsScreen(
                 onClick = { onSetGreetingStyle(style) }
               )
             }
-          }
-
-          Spacer(modifier = Modifier.height(10.dp))
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-          ) {
-            GlassActionButton(
-              text = "Replay Opening Intro",
-              icon = Icons.Outlined.AutoAwesome,
-              isPrimary = false,
-              hapticsEnabled = haptics,
-              reduceMotion = reduceMotion,
-              onClick = onReplayOpeningAnimation,
-              modifier = Modifier.weight(1f).testTag("replay_opening_intro_button")
-            )
           }
 
           Spacer(modifier = Modifier.height(8.dp))

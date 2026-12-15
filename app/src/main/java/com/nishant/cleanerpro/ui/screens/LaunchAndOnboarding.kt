@@ -185,9 +185,9 @@ fun LocalAccountAvatar(
 
 /**
  * Permanent full Hero App Opening Experience (`CleanerPro Splash Onboarding Hero`):
- * Stage 0 (0-2.2s): Cyan canvas + animated Phone Mascot + "Welcome!" + tap-to-skip.
- * Stage 1 (2.2-4.8s): "A Cleaner Phone" + live personalized insight.
- * Stage 2 (4.8s+ or tap): Rounded top-corner Hero Landing Card sliding up with spring physics,
+ * Stage 0 (0-2.2s): Cyan canvas + animated Phone Mascot + "Welcome!" (non-skippable while app initializes).
+ * Stage 1 (2.2-4.8s): "A Cleaner Phone" + live storage status.
+ * Stage 2 (4.8s+): Rounded top-corner Hero Landing Card sliding up with spring physics,
  * bobbing phone mascot, 4 independently floating cleaning badges, bold CleanerPro title,
  * and dual 3D tactile action buttons ("START CLEANING" and "SCAN MY PHONE").
  */
@@ -197,7 +197,6 @@ fun FullHeroOpeningExperience(
   freeStorageBytes: Long,
   totalStorageBytes: Long,
   reduceMotion: Boolean,
-  skipIntroSlides: Boolean = false,
   greetingStyle: GreetingStyle = GreetingStyle.ADAPTIVE,
   goalFreeGb: Int = 10,
   safeJunkBytes: Long = 0L,
@@ -230,21 +229,17 @@ fun FullHeroOpeningExperience(
   }
 
   var step by rememberSaveable {
-    mutableIntStateOf(if (skipIntroSlides) 2 else 0)
+    mutableIntStateOf(0)
   }
 
-  // Strictly finite intro progression so UI and tests settle deterministically
-  LaunchedEffect(skipIntroSlides, reduceMotion) {
-    if (skipIntroSlides) {
-      step = 2
-      return@LaunchedEffect
-    }
+  // Strictly finite intro progression so the opening animation always plays smoothly while app loads
+  LaunchedEffect(reduceMotion) {
     if (step == 0) {
-      delay(if (reduceMotion) 550L else 2200L)
+      delay(if (reduceMotion) 550L else 2000L)
       if (step < 1) step = 1
     }
     if (step == 1) {
-      delay(if (reduceMotion) 550L else 2600L)
+      delay(if (reduceMotion) 550L else 2200L)
       if (step < 2) step = 2
     }
   }
@@ -293,15 +288,7 @@ fun FullHeroOpeningExperience(
         Column(
           modifier = Modifier
             .fillMaxSize()
-            .clickable(
-              interactionSource = remember { MutableInteractionSource() },
-              indication = null
-            ) {
-              sensory?.tap()
-              step = 2
-            }
-            .padding(horizontal = 28.dp, vertical = 24.dp)
-            .testTag("hero_splash_skip"),
+            .padding(horizontal = 28.dp, vertical = 24.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
           verticalArrangement = Arrangement.Center
         ) {
@@ -354,7 +341,7 @@ fun FullHeroOpeningExperience(
 
           Spacer(modifier = Modifier.height(14.dp))
           Text(
-            text = "Tap anywhere to skip",
+            text = if (step == 0) "Loading storage engine…" else "Preparing your workspace…",
             style = MaterialTheme.typography.bodySmall,
             color = Color(0xFFCFFAFE),
             fontWeight = FontWeight.SemiBold

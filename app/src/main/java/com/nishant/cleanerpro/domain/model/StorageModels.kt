@@ -145,7 +145,12 @@ data class InstalledAppInfo(
   val statsUnavailableReason: String?,
   val lastTimeUsedMillis: Long? = null,
   val requestedPermissions: List<String> = emptyList(),
-  val sensitivePermissions: List<String> = emptyList()
+  val sensitivePermissions: List<String> = emptyList(),
+  val isEnabled: Boolean = true,
+  val isBrokenOrStub: Boolean = false,
+  val brokenReason: String? = null,
+  val accessibleCacheBytes: Long = 0L,
+  val accessibleCachePaths: List<String> = emptyList()
 ) {
   val totalMeasuredBytes: Long?
     get() = if (statsAvailable) {
@@ -153,6 +158,9 @@ data class InstalledAppInfo(
     } else {
       null
     }
+
+  val totalReclaimableCacheBytes: Long
+    get() = maxOf(cacheBytes ?: 0L, accessibleCacheBytes)
 }
 
 data class SafTreeGrant(
